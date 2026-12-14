@@ -9,6 +9,7 @@
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroU64;
+pub mod codec;
 pub mod execution;
 pub mod instrument;
 pub mod lifecycle;
