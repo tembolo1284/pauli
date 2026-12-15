@@ -8,7 +8,7 @@
 //!
 //! Both standalone and organization-qualified API key IDs are accepted.
 //!
-//! No order or transfer methods are exposed.
+//! No order submission, cancellation or transfer methods are exposed.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
@@ -29,6 +29,8 @@ use crate::CoinbaseError;
 const HOST: &str = "api.coinbase.com";
 const ACCOUNTS_PATH: &str = "/api/v3/brokerage/accounts";
 const PERMISSIONS_PATH: &str = "/api/v3/brokerage/key_permissions";
+const ORDERS_PATH: &str = "/api/v3/brokerage/orders/historical/batch";
+const FILLS_PATH: &str = "/api/v3/brokerage/orders/historical/fills";
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PAGES: usize = 100;
@@ -194,13 +196,19 @@ impl ReadOnlyClient {
         Err(failure("account pagination limit exceeded"))
     }
 
-    fn get<T: DeserializeOwned>(
+    pub(crate) fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, CoinbaseError> {
-        // Restrict signed requests to the two implemented read endpoints.
-        if path != ACCOUNTS_PATH && path != PERMISSIONS_PATH {
+        let fixed_endpoint = matches!(
+            path,
+            ACCOUNTS_PATH | PERMISSIONS_PATH | ORDERS_PATH | FILLS_PATH
+        );
+
+        let order_lookup = crate::reconciliation::is_order_lookup_path(path);
+
+        if !fixed_endpoint && !order_lookup {
             return Err(failure("unsupported authenticated endpoint"));
         }
 
@@ -218,6 +226,9 @@ impl ReadOnlyClient {
         let status = response.status();
 
         if !status.is_success() {
+            // An error, including 404, does not prove that an uncertain
+            // submission was never accepted.
+            //
             // Do not include tokens, credentials or response bodies.
             return Err(failure(format!(
                 "Coinbase returned HTTP {}",
@@ -230,7 +241,7 @@ impl ReadOnlyClient {
         response
             .take((MAX_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut body)
-            .map_err(|_| failure("cannot read account response"))?;
+            .map_err(|_| failure("cannot read authenticated response"))?;
 
         if body.len() > MAX_RESPONSE_BYTES {
             return Err(failure("authenticated response exceeds size limit"));

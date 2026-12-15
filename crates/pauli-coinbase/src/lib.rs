@@ -4,6 +4,9 @@
 //! It does not load credentials or submit orders.
 
 pub mod authenticated;
+pub mod history;
+pub mod reconciliation;
+
 use std::error::Error;
 use std::fmt;
 use std::io::Read;
