@@ -614,6 +614,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pauli-recovery"
+version = "0.1.0"
+dependencies = [
+ "pauli-coinbase",
+ "pauli-core",
+ "pauli-reconcile",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

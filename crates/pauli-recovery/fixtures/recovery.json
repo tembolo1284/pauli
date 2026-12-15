@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "account_label": "offline-demo",
+  "capacity": 100,
+  "client_order_id": "demo-client-1",
+  "venue_order_id": "demo-venue-1",
+  "instrument": {
+    "instrument_id": "CRYPTO:SPOT:BTC:USD",
+    "destination_symbol": "BTC-USD",
+    "quantity_atoms": 1,
+    "quantity_scale": 8,
+    "price_atoms": 1,
+    "price_scale": 2,
+    "minimum_lots": 1
+  },
+  "baseline_records": [
+    "P1|1|register|demo-client-1|CRYPTO:SPOT:BTC:USD|buy|100|limit|9000000|gtc",
+    "P1|2|event|demo-client-1|submission_started",
+    "P1|3|event|demo-client-1|submission_uncertain"
+  ],
+  "source_fills": [
+    {
+      "entry_id": "entry-1",
+      "trade_id": "trade-1",
+      "order_id": "demo-venue-1",
+      "product_id": "BTC-USD",
+      "side": "BUY",
+      "price": "89999.99",
+      "size": "0.00000040",
+      "size_in_quote": false,
+      "commission": "0.001",
+      "trade_time": "2026-12-01T12:00:00Z"
+    },
+    {
+      "entry_id": "entry-2",
+      "trade_id": "trade-2",
+      "order_id": "demo-venue-1",
+      "product_id": "BTC-USD",
+      "side": "BUY",
+      "price": "89999.99",
+      "size": "0.00000060",
+      "size_in_quote": false,
+      "commission": "0.001",
+      "trade_time": "2026-12-01T12:00:01Z"
+    }
+  ]
+}
