@@ -2,6 +2,8 @@
 /target/
 
 # Local credentials and configuration
+_env
+.env_dev
 .env
 .env.*
 !.env.example
