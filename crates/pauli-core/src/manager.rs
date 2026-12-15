@@ -61,7 +61,7 @@ impl From<LifecycleError> for ManagerError {
 ///
 /// Capacity limits retained orders, including completed orders.
 /// Execution reports within each order are not separately bounded.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OrderManager {
     capacity: NonZeroUsize,
     orders: BTreeMap<ClientOrderId, TrackedOrder>,

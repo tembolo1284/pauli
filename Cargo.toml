@@ -1,5 +1,8 @@
 [workspace]
-members = ["crates/pauli-core"]
+members = [
+    "crates/pauli-core",
+    "crates/pauli-coinbase",
+]
 resolver = "3"
 
 [workspace.package]
