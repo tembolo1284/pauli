@@ -3,6 +3,7 @@
 //! This module performs unauthenticated reads only.
 //! It does not load credentials or submit orders.
 
+pub mod authenticated;
 use std::error::Error;
 use std::fmt;
 use std::io::Read;

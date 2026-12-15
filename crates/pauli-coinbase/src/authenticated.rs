@@ -1,0 +1,515 @@
+//! Read-only Coinbase account connectivity using Ed25519.
+//!
+//! Credentials are loaded from an explicitly selected dotenv file.
+//! This module does not modify process environment variables.
+//!
+//! Supported secrets are standard-base64 Ed25519 seeds (32 bytes)
+//! or seed-plus-public-key pairs (64 bytes). PEM is not supported here.
+//!
+//! Both standalone and organization-qualified API key IDs are accepted.
+//!
+//! No order or transfer methods are exposed.
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::Read;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use ed25519_dalek::{Signer, SigningKey};
+use reqwest::blocking::Client;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use zeroize::Zeroizing;
+
+use crate::CoinbaseError;
+
+const HOST: &str = "api.coinbase.com";
+const ACCOUNTS_PATH: &str = "/api/v3/brokerage/accounts";
+const PERMISSIONS_PATH: &str = "/api/v3/brokerage/key_permissions";
+
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_PAGES: usize = 100;
+const MAX_ACCOUNTS: usize = 25_000;
+
+/// Intentionally does not implement Debug.
+pub struct ReadOnlyClient {
+    http: Client,
+    key_name: String,
+    signing_key: SigningKey,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KeyPermissions {
+    pub can_view: bool,
+    pub can_trade: bool,
+    pub can_transfer: bool,
+}
+
+impl KeyPermissions {
+    pub fn validate_read_only(&self) -> Result<(), CoinbaseError> {
+        if !self.can_view {
+            return Err(failure("API key does not have View permission"));
+        }
+
+        if self.can_trade || self.can_transfer {
+            return Err(failure(
+                "expected a View-only key; disable Trade and Transfer",
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Balance {
+    pub value: String,
+    pub currency: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Account {
+    pub uuid: String,
+    pub currency: String,
+    pub available_balance: Balance,
+    pub hold: Balance,
+}
+
+#[derive(Deserialize)]
+struct AccountsPage {
+    accounts: Vec<Account>,
+    has_next: bool,
+    cursor: Option<String>,
+}
+
+impl ReadOnlyClient {
+    /// Loads only the named file. Existing environment variables are
+    /// neither read as overrides nor changed.
+    pub fn from_env_file(path: impl AsRef<Path>) -> Result<Self, CoinbaseError> {
+        let entries =
+            dotenvy::from_path_iter(path).map_err(|_| failure("cannot open credential file"))?;
+
+        let mut values = HashMap::new();
+
+        for entry in entries {
+            let (name, value) = entry.map_err(|_| failure("cannot parse credential file"))?;
+
+            let value = Zeroizing::new(value);
+
+            if values.insert(name, value).is_some() {
+                return Err(failure("duplicate variable in credential file"));
+            }
+        }
+
+        let key_name = values
+            .get("COINBASE_API_KEY_NAME")
+            .ok_or_else(|| failure("missing COINBASE_API_KEY_NAME"))?
+            .as_str()
+            .to_owned();
+
+        let secret = values
+            .get("COINBASE_API_SECRET")
+            .ok_or_else(|| failure("missing COINBASE_API_SECRET"))?;
+
+        validate_key_name(&key_name)?;
+        let signing_key = parse_secret(secret.as_str())?;
+
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("pauli-coinbase/0.1.0")
+            .build()
+            .map_err(|_| failure("cannot create HTTP client"))?;
+
+        Ok(Self {
+            http,
+            key_name,
+            signing_key,
+        })
+    }
+
+    pub fn key_permissions(&self) -> Result<KeyPermissions, CoinbaseError> {
+        self.get(PERMISSIONS_PATH, &[])
+    }
+
+    /// Checks permissions before reading paginated account data.
+    ///
+    /// Results are limited to accounts visible to this key.
+    /// Balances remain decimal strings, not floating-point numbers.
+    pub fn accounts(&self) -> Result<Vec<Account>, CoinbaseError> {
+        self.key_permissions()?.validate_read_only()?;
+
+        let mut accounts = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen_cursors = BTreeSet::new();
+        let mut seen_accounts = BTreeSet::new();
+
+        for _ in 0..MAX_PAGES {
+            let mut query = vec![("limit", "250".to_owned())];
+
+            if let Some(value) = &cursor {
+                query.push(("cursor", value.clone()));
+            }
+
+            let page: AccountsPage = self.get(ACCOUNTS_PATH, &query)?;
+
+            if accounts.len() + page.accounts.len() > MAX_ACCOUNTS {
+                return Err(failure("account count limit exceeded"));
+            }
+
+            for account in page.accounts {
+                if account.uuid.is_empty() || !seen_accounts.insert(account.uuid.clone()) {
+                    return Err(failure("missing or repeated account identifier"));
+                }
+
+                if account.currency != account.available_balance.currency
+                    || account.currency != account.hold.currency
+                {
+                    return Err(failure("account balance currency mismatch"));
+                }
+
+                accounts.push(account);
+            }
+
+            if !page.has_next {
+                return Ok(accounts);
+            }
+
+            let next = page
+                .cursor
+                .filter(|value| !value.is_empty() && value.len() <= 4096)
+                .ok_or_else(|| failure("missing or invalid next cursor"))?;
+
+            if !seen_cursors.insert(next.clone()) {
+                return Err(failure("repeated pagination cursor"));
+            }
+
+            cursor = Some(next);
+        }
+
+        Err(failure("account pagination limit exceeded"))
+    }
+
+    fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, CoinbaseError> {
+        // Restrict signed requests to the two implemented read endpoints.
+        if path != ACCOUNTS_PATH && path != PERMISSIONS_PATH {
+            return Err(failure("unsupported authenticated endpoint"));
+        }
+
+        let token = Zeroizing::new(self.token(path)?);
+
+        let response = self
+            .http
+            .get(format!("https://{HOST}{path}"))
+            .query(query)
+            .bearer_auth(token.as_str())
+            .header("Accept", "application/json")
+            .send()
+            .map_err(|_| failure("authenticated HTTP request failed"))?;
+
+        let status = response.status();
+
+        if !status.is_success() {
+            // Do not include tokens, credentials or response bodies.
+            return Err(failure(format!(
+                "Coinbase returned HTTP {}",
+                status.as_u16()
+            )));
+        }
+
+        let mut body = Zeroizing::new(Vec::new());
+
+        response
+            .take((MAX_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut body)
+            .map_err(|_| failure("cannot read account response"))?;
+
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err(failure("authenticated response exceeds size limit"));
+        }
+
+        serde_json::from_slice(body.as_slice())
+            .map_err(|_| failure("invalid authenticated response schema"))
+    }
+
+    fn token(&self, path: &str) -> Result<String, CoinbaseError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| failure("system clock is before Unix epoch"))?
+            .as_secs();
+
+        let mut random = [0_u8; 32];
+
+        getrandom::getrandom(&mut random)
+            .map_err(|_| failure("cannot obtain secure random bytes"))?;
+
+        sign_token(
+            &self.key_name,
+            &self.signing_key,
+            path,
+            now,
+            &URL_SAFE_NO_PAD.encode(random),
+        )
+    }
+}
+
+fn validate_key_name(value: &str) -> Result<(), CoinbaseError> {
+    // Accept standalone key identifiers.
+    if valid_component(value) {
+        return Ok(());
+    }
+
+    // Also accept organization-qualified key identifiers.
+    let parts: Vec<_> = value.split('/').collect();
+
+    if parts.len() == 4
+        && parts[0] == "organizations"
+        && parts[2] == "apiKeys"
+        && valid_component(parts[1])
+        && valid_component(parts[3])
+    {
+        return Ok(());
+    }
+
+    Err(failure(
+        "expected a standalone API key ID or organizations/ORG/apiKeys/KEY",
+    ))
+}
+
+fn valid_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn parse_secret(value: &str) -> Result<SigningKey, CoinbaseError> {
+    if value.len() > 256 {
+        return Err(failure("unexpected Ed25519 secret format"));
+    }
+
+    let compact = Zeroizing::new(
+        value
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>(),
+    );
+
+    let bytes = Zeroizing::new(
+        STANDARD
+            .decode(compact.as_bytes())
+            .map_err(|_| failure("Ed25519 secret must be standard base64"))?,
+    );
+
+    match bytes.len() {
+        32 => {
+            let mut seed = Zeroizing::new([0_u8; 32]);
+            seed.copy_from_slice(&bytes);
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        64 => {
+            let mut pair = Zeroizing::new([0_u8; 64]);
+            pair.copy_from_slice(&bytes);
+
+            SigningKey::from_keypair_bytes(&pair).map_err(|_| failure("invalid Ed25519 key pair"))
+        }
+        _ => Err(failure("Ed25519 secret must decode to 32 or 64 bytes")),
+    }
+}
+
+fn sign_token(
+    key_name: &str,
+    key: &SigningKey,
+    path: &str,
+    now: u64,
+    nonce: &str,
+) -> Result<String, CoinbaseError> {
+    let expires = now
+        .checked_add(120)
+        .ok_or_else(|| failure("token timestamp overflow"))?;
+
+    let header = json!({
+        "alg": "EdDSA",
+        "typ": "JWT",
+        "kid": key_name,
+        "nonce": nonce,
+    });
+
+    let claims = json!({
+        "sub": key_name,
+        "iss": "cdp",
+        "nbf": now,
+        "exp": expires,
+        "uri": format!("GET {HOST}{path}"),
+    });
+
+    let header = serde_json::to_vec(&header).map_err(|_| failure("cannot encode token header"))?;
+
+    let claims = serde_json::to_vec(&claims).map_err(|_| failure("cannot encode token claims"))?;
+
+    let message = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header),
+        URL_SAFE_NO_PAD.encode(claims),
+    );
+
+    let signature = key.sign(message.as_bytes());
+
+    Ok(format!(
+        "{message}.{}",
+        URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+    ))
+}
+
+fn failure(message: impl Into<String>) -> CoinbaseError {
+    CoinbaseError::new(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signature, Verifier};
+
+    #[test]
+    fn standalone_key_id_is_accepted() {
+        assert!(validate_key_name("12345678-1234-1234-1234-123456789abc").is_ok());
+    }
+
+    #[test]
+    fn qualified_key_id_is_accepted() {
+        assert!(validate_key_name("organizations/test-org/apiKeys/test-key").is_ok());
+    }
+
+    #[test]
+    fn malformed_key_identifiers_are_rejected() {
+        for value in [
+            "",
+            " ",
+            "key with spaces",
+            "key\nvalue",
+            "organizations//apiKeys/key",
+            "organizations/org/apiKeys/",
+            "organizations/org/incorrect/key",
+            "organizations/org/apiKeys/key/extra",
+        ] {
+            assert!(
+                validate_key_name(value).is_err(),
+                "unexpectedly accepted {value:?}"
+            );
+        }
+
+        assert!(validate_key_name(&"a".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn generated_token_has_valid_signature_and_request_claims() {
+        let key = SigningKey::from_bytes(&[7_u8; 32]);
+        let key_id = "12345678-1234-1234-1234-123456789abc";
+
+        let token = sign_token(key_id, &key, ACCOUNTS_PATH, 1_000, "test-nonce").unwrap();
+
+        let parts: Vec<_> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+
+        let message = format!("{}.{}", parts[0], parts[1]);
+        let signature_bytes = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        let signature = Signature::from_slice(&signature_bytes).unwrap();
+
+        key.verifying_key()
+            .verify(message.as_bytes(), &signature)
+            .unwrap();
+
+        let header: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+
+        assert_eq!(header["alg"], "EdDSA");
+        assert_eq!(header["kid"], key_id);
+        assert_eq!(header["nonce"], "test-nonce");
+
+        let claims: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+
+        assert_eq!(claims["sub"], key_id);
+        assert_eq!(claims["iss"], "cdp");
+        assert_eq!(claims["nbf"], 1_000);
+        assert_eq!(claims["exp"], 1_120);
+        assert_eq!(
+            claims["uri"],
+            "GET api.coinbase.com/api/v3/brokerage/accounts"
+        );
+    }
+
+    #[test]
+    fn raw_seed_and_keypair_decode_to_same_key() {
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+
+        for encoded in [
+            STANDARD.encode(key.to_bytes()),
+            STANDARD.encode(key.to_keypair_bytes()),
+        ] {
+            let parsed = parse_secret(&encoded).unwrap();
+
+            assert_eq!(parsed.verifying_key(), key.verifying_key());
+        }
+    }
+
+    #[test]
+    fn malformed_secret_is_rejected_without_echoing_it() {
+        let secret = "THIS_IS_NOT_A_VALID_SECRET";
+
+        let error = match parse_secret(secret) {
+            Ok(_) => panic!("invalid secret accepted"),
+            Err(error) => error,
+        };
+
+        assert!(!error.to_string().contains(secret));
+    }
+
+    #[test]
+    fn inconsistent_keypair_is_rejected() {
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        let mut pair = key.to_keypair_bytes();
+
+        pair[63] ^= 1;
+
+        assert!(parse_secret(&STANDARD.encode(pair)).is_err());
+    }
+
+    #[test]
+    fn elevated_permissions_are_rejected() {
+        for (can_view, can_trade, can_transfer) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            assert!(
+                KeyPermissions {
+                    can_view,
+                    can_trade,
+                    can_transfer,
+                }
+                .validate_read_only()
+                .is_err()
+            );
+        }
+
+        assert!(
+            KeyPermissions {
+                can_view: true,
+                can_trade: false,
+                can_transfer: false,
+            }
+            .validate_read_only()
+            .is_ok()
+        );
+    }
+}

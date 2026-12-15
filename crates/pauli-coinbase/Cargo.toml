@@ -8,12 +8,20 @@ publish.workspace = true
 
 [dependencies]
 pauli-core = { path = "../pauli-core" }
+
 reqwest = { version = "0.12", default-features = false, features = [
     "blocking",
     "rustls-tls",
 ] }
+
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+base64 = "0.22"
+dotenvy = "0.15"
+ed25519-dalek = "2"
+getrandom = "0.2"
+zeroize = "1"
 
 [lints]
 workspace = true
