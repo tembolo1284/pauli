@@ -1,114 +1,112 @@
 # Supervised execution
 
-## Current scope
+## Modes
 
-The supervised workflow freezes an order from preview evidence,
-records operator confirmation and persists a one-send claim.
+Default builds support planning, read-only observations and simulation.
 
-Execution orchestration supports an injected transport.
+The live-trading feature compiles the Coinbase trading adapter.
 
-No live trading HTTP transport is implemented yet.
+The submit_approved example can place a real order. The live_key_check
+example performs reads only.
 
-## Plans and approvals
+## Credentials
 
-Plans bind source evidence, mode, timestamps, payload and digest.
+The same selected dotenv file contains separate credentials:
 
-Operator confirmation must match the exact digest.
+- COINBASE_API_KEY_NAME
+- COINBASE_API_SECRET
+- COINBASE_TRADING_API_KEY_NAME
+- COINBASE_TRADING_API_SECRET
 
-Operator labels and confirmations are local audit records under the
-local operator's trust boundary. They are not cryptographic identity
-authentication or a riskrt decision.
+The first pair must remain View-only.
 
-OfflineOnly plans cannot use a Live transport.
+The second pair must have View and Trade, without Transfer.
+
+Both keys must target the approved portfolio.
+
+## Supervised plan
+
+The plan must have SupervisedLive mode, explicit operator confirmation
+and an unexpired digest-bound payload.
+
+Offline fixtures cannot reach the live entry point.
+
+The initial pilot supports post-only USD buys for BTC, ETH and SOL,
+with limit-price notional between $1 and $25.
 
 ## Final checks
 
-SnapshotValidator checks:
+Before transmission, the adapter checks:
 
-- Approval validity.
-- Observation freshness.
-- Portfolio and permission scope.
-- Current product restrictions.
-- Quantity and price alignment.
-- Product quantity and notional bounds.
-- Pilot notional bounds.
-- Passive buy pricing.
-- Available USD including a configured buffer.
+- Trading permissions and portfolio identity.
+- Agreement with the separately authenticated read-only portfolio.
+- No existing open destination orders.
+- No other unresolved local portfolio attempt.
+- Current product restrictions and increments.
+- Fresh balances and market observations.
+- A fresh clean venue preview.
+- Commission estimate within the configured 1% reserve policy.
+- Available USD covering that reserve.
+- Approval expiry and exact payload identity.
 
-Live mode additionally requires Trade permission.
+The order is never automatically repriced.
 
-The buffer is not a verified fee schedule.
+A moved market, expired plan or increased fee estimate rejects execution.
 
-The future live adapter must authenticate observations and serialize
-account-level execution or reservations.
+## Ownership
 
-## Execution sequence
+All Pauli submitters must share the same durable portfolio-lock and
+claim directories.
 
-1. Consume an existing send permit.
-2. Check plan and transport modes.
-3. Validate current observations.
-4. Synchronize the send-start marker.
-5. Recheck approval expiry and observation freshness.
-6. Invoke the transport once.
-7. Classify its response.
-8. Persist the outcome.
+A portfolio lock is held through outcome persistence.
 
-The transport must not automatically retry submission requests.
+Other applications and manual account activity do not participate in
+this lock. Use a controlled portfolio for the supervised pilot.
 
-## Durable files
+## Sending
 
-An attempt can have:
+A client-ID claim and send-start marker are synchronized before the
+transport is invoked.
 
-- Claim file.
-- Send-start file.
-- Outcome file.
+The trading HTTP client disables redirects and request retries.
 
-Each file is created without overwriting an existing path.
+A transport object attempts submission at most once.
 
-Claims are never automatically removed.
-
-A send-start marker means transmission may have been attempted.
-Its existence does not establish that the destination accepted an order.
+The adapter sends the exact approved payload.
 
 ## Outcomes
 
-An accepted response is retained in ExecutionReceipt even when outcome
-persistence fails.
+The response and outcome-persistence result are retained separately.
 
-Callers must inspect both disposition and outcome_record.
+A timeout or uncertain response requires reconciliation.
 
-A timeout, invalid response or missing outcome requires destination
-reconciliation.
+An accepted order may remain open. Acceptance is not execution.
 
-A declined request retains the claim.
+Cancellation and automatic fill monitoring are not implemented in this
+adapter yet. An accepted pilot order must be monitored at Coinbase or
+through the existing read-only lookup tools.
 
-NotSentThisRun describes only the current orchestration invocation.
-It does not grant retry permission or establish complete historical
-absence at the destination.
+The conservative pilot gate blocks another attempt until the prior
+attempt is reconciled. There is no automatic claim cleanup or
+completion-unblocking mechanism yet.
 
-## Interrupted-attempt inspection
+## Scope of current validation
 
-Inspect only quiescent attempt files.
+The fee check uses a fresh destination preview estimate. It is not a
+guarantee that fees or balances cannot change before execution.
 
-Inspection validates the approval at historical claim time, so an old
-expired plan can still be investigated.
+The portfolio lock coordinates cooperating Pauli processes only.
 
-ClaimOnly and SendStartedOutcomeMissing do not authorize another send.
+Operator confirmation is a local audit record, not cryptographic
+authentication or a riskrt service decision.
 
-Malformed or inconsistent files fail inspection.
+## Verification
 
-## Remaining work
+Run default and live-feature tests before using a trading key.
 
-- Live trading-key transport.
-- Authenticated final snapshot collection with that key.
-- Account-level serialization and reservation policy.
-- Verified fee assumptions.
-- Durable destination mapping and lifecycle integration.
-- Cancellation and supervised pilot reconciliation.
-- Write and synchronization fault injection beyond filesystem
-  obstruction tests.
+Then run live_key_check, which performs no order creation.
 
-## Documentation direction
+A real supervised order requires a new passing preview, a fresh
+operator-approved plan and the explicit submit_approved command.
 
-This guide will become the main execution guide when related smaller
-documents are consolidated.
+Do not reuse offline fixtures or expired approval files.

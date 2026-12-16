@@ -1,10 +1,9 @@
-//! Supervised execution planning and transport orchestration.
+//! Supervised execution planning and submission.
 //!
-//! Includes immutable plans, operator confirmation, one-send claims,
-//! final snapshot checks and interrupted-attempt inspection.
-//!
-//! No live trading HTTP transport is implemented.
+//! Live transmission is compiled only with the live-trading feature.
+//! The read-only and simulator workflows remain available by default.
 
+pub mod account_lock;
 pub mod approval;
 pub mod execution;
 pub mod final_checks;
@@ -12,6 +11,12 @@ pub mod guard;
 pub mod inspection;
 pub mod plan;
 pub mod transport;
+
+#[cfg(feature = "live-trading")]
+pub mod live;
+
+#[cfg(feature = "live-trading")]
+mod trading;
 
 use std::error::Error;
 use std::fmt;
@@ -71,10 +76,6 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, SubmitError> {
     serde_json::from_slice(&bytes).map_err(|_| failure("invalid JSON file"))
 }
 
-/// Creates a new synchronized file.
-///
-/// A failed write can leave a partial file. Attempt claims must never
-/// be automatically deleted following an I/O failure.
 pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
     let bytes =
         serde_json::to_vec_pretty(value).map_err(|_| failure("cannot encode output file"))?;
