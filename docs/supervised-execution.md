@@ -177,7 +177,12 @@ authentication or a riskrt service decision.
 
 ## Verification
 
-Run these offline commands before using a trading key:
+The new submit dependencies are existing workspace crates. If applying
+files manually rather than installing the included Cargo.lock, run
+`cargo check --offline --workspace --all-targets` once to update the
+lockfile. No new external dependency versions are required.
+
+Run these local validation commands before using a trading key:
 
 ```bash
 cargo fmt --all
@@ -200,3 +205,109 @@ A real supervised order requires a new passing preview, a fresh
 operator-approved plan and the explicit submit_approved command.
 
 Do not reuse offline fixtures or expired approval files.
+
+## Durable observation and terminal execution reconciliation
+
+The `reconcile_order` example has four subcommands. `capture` uses
+only View-only authenticated GET requests; `audit`, `publish` and
+`verify` are offline. None submits, edits or cancels an order.
+
+Use the original accepted attempt path and a new evidence filename.
+The collector verifies the key's portfolio and the saved order identity,
+reads the order, follows bounded cursor pagination filtered by the
+saved venue order ID and product, then reads the order again. Raw
+order/fill responses are preserved in a versioned, checksummed,
+create-new JSON file (1 MiB limit). Missing final pages, repeated
+cursors, foreign fills, additional proof-token requirements and
+conflicting duplicate fill entries fail closed.
+
+Example after an actual accepted order exists:
+
+```bash
+cargo run -p pauli-submit --features live-trading --example reconcile_order -- \
+  capture .env_dev "$ATTEMPT_FILE" "$EVIDENCE_FILE"
+```
+
+The original preview/approval does not retain instrument increments.
+Supply the trusted **historical** base and price increments for
+the accepted product as BASE_INCREMENT and PRICE_INCREMENT. These
+define exact journal units, not fresh trade constraints; the minimum
+journal lot count is one. The canonical instrument ID is
+CRYPTO:SPOT:BASE:USD. Do not guess increments or treat current venue
+metadata as proof of historical metadata.
+
+```bash
+cargo run -p pauli-submit --features live-trading --example reconcile_order -- \
+  audit "$ATTEMPT_FILE" "$EVIDENCE_FILE" "$BASE_INCREMENT" "$PRICE_INCREMENT"
+```
+
+The audit requires exact identity and base-sized positive individual
+executions. Identical raw fill entries are deduplicated by entry ID;
+different entries reusing a trade ID are treated as ambiguous.
+Existing pauli-reconcile code enforces increment multiples, order
+limit price and overfill protection. The audit independently compares:
+
+- Sum of normalized lots to reported cumulative base filled size.
+- Unique execution count to the reported number of fills.
+- Sum of size times price to reported filled value.
+- Sum of reported commissions to reported total fees.
+- Order state and cumulative/value/fee/count/settled fields before
+  and after the pagination scan.
+
+Amount sums use checked unsigned decimal arithmetic with at most
+18 fractional places. No rounding tolerance, negative fee rebates,
+quote-sized executions or unsupported precision is silently accepted.
+Commission comparison checks the reported numerical amounts;
+it does not establish fee currency, cash debit, wallet balance or
+accounting P&L. Venue rounding or missing/changed schema can require
+manual investigation.
+
+A stable, settled FILLED, CANCELLED or EXPIRED order with all checks
+consistent and no pending cancellation is eligible for an immutable
+terminal checkpoint. FAILED remains a manual-review status for an
+already-accepted order. Nonterminal or changing evidence may be
+saved and audited but cannot publish a terminal checkpoint.
+
+```bash
+cargo run -p pauli-submit --features live-trading --example reconcile_order -- \
+  publish "$ATTEMPT_FILE" "$EVIDENCE_FILE" "$BASE_INCREMENT" "$PRICE_INCREMENT" "$NEW_DIRECTORY"
+
+cargo run -p pauli-submit --features live-trading --example reconcile_order -- \
+  verify "$ATTEMPT_FILE" "$NEW_DIRECTORY"
+```
+
+NEW_DIRECTORY must not exist. The publisher retains:
+
+- venue-evidence.json: the original raw order and fill evidence.
+- checkpoint/evidence.json: normalized recovery input and raw fills.
+- checkpoint/journal.bin: reconstructed core lifecycle and executions.
+- checkpoint/COMMITTED: existing pauli-recovery integrity seal.
+- TERMINAL.json: final report, journal units and evidence/input hashes.
+
+The baseline is reconstructed from the accepted claim, not an original
+chronological venue event log. For cancelled/expired orders it records
+a cancellation confirmation before replaying executions using the
+core's late-fill behavior. Full fills derive Filled from executions.
+The original submit/cancel claim files are never modified.
+
+Recovery recalculates the report, reconstructs the expected recovery
+input, verifies the checkpoint seal, and compares the recovered core
+status, lots and execution count. An incomplete or corrupted directory
+must not be reused. Checksums detect modification, not a malicious
+writer who can replace both evidence and checksums.
+
+The bracketed reads are not atomic; matching values are evidence of
+consistency, not proof of an immutable exchange-side history snapshot.
+This checkpoint is separate from any existing running core journal
+and does not post cash or positions to ferrumdesk. It does not clear
+the conservative next-order gate or supply an authenticated riskrt
+approval.
+
+Targeted fills API:
+- [List Fills](https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/list-fills)
+
+Offline validation:
+
+```bash
+cargo test -p pauli-submit --features live-trading --test terminal_reconcile --locked
+```

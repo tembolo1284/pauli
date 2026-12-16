@@ -686,6 +686,8 @@ dependencies = [
  "pauli-coinbase",
  "pauli-core",
  "pauli-intent",
+ "pauli-reconcile",
+ "pauli-recovery",
  "reqwest",
  "serde",
  "serde_json",

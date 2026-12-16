@@ -1,0 +1,67 @@
+{
+  "order": {
+    "order": {
+      "order_id": "venue-order-1",
+      "client_order_id": "demo-client-1",
+      "retail_portfolio_id": "11111111-1111-1111-1111-111111111111",
+      "product_id": "BTC-USD",
+      "product_type": "SPOT",
+      "side": "BUY",
+      "status": "CANCELLED",
+      "size_in_quote": false,
+      "pending_cancel": false,
+      "settled": true,
+      "filled_size": "0.010",
+      "filled_value": "0.99985",
+      "total_fees": "0.003",
+      "number_of_fills": "2",
+      "order_configuration": {
+        "limit_limit_gtc": {
+          "base_size": "0.02",
+          "limit_price": "99.99",
+          "post_only": true
+        }
+      }
+    }
+  },
+  "pages": [
+    {
+      "fills": [
+        {
+          "entry_id": "entry-1",
+          "trade_id": "trade-1",
+          "order_id": "venue-order-1",
+          "product_id": "BTC-USD",
+          "retail_portfolio_id": "11111111-1111-1111-1111-111111111111",
+          "side": "BUY",
+          "trade_type": "FILL",
+          "size_in_quote": false,
+          "size": "0.005",
+          "price": "99.98",
+          "commission": "0.001",
+          "trade_time": "2026-12-01T12:00:00Z"
+        }
+      ],
+      "cursor": "page-2"
+    },
+    {
+      "fills": [
+        {
+          "entry_id": "entry-2",
+          "trade_id": "trade-2",
+          "order_id": "venue-order-1",
+          "product_id": "BTC-USD",
+          "retail_portfolio_id": "11111111-1111-1111-1111-111111111111",
+          "side": "BUY",
+          "trade_type": "FILL",
+          "size_in_quote": false,
+          "size": "0.005",
+          "price": "99.99",
+          "commission": "0.002",
+          "trade_time": "2026-12-01T12:00:01Z"
+        }
+      ],
+      "cursor": ""
+    }
+  ]
+}
