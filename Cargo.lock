@@ -619,6 +619,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pauli-intent"
+version = "0.1.0"
+dependencies = [
+ "pauli-core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pauli-reconcile"
 version = "0.1.0"
 dependencies = [

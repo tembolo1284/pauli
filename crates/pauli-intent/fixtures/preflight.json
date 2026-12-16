@@ -1,0 +1,38 @@
+{
+  "product_observed_at": 1000,
+  "permissions_observed_at": 1000,
+  "balances_observed_at": 1000,
+  "product": {
+    "product_id": "BTC-USD",
+    "base_currency": "BTC",
+    "quote_currency": "USD",
+    "base_increment": "0.00000001",
+    "price_increment": "0.01",
+    "base_min_size": "0.00000001",
+    "base_max_size": "10",
+    "quote_min_size": "1",
+    "quote_max_size": "1000000",
+    "status": "online",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "cancel_only": false,
+    "limit_only": false,
+    "post_only": false,
+    "view_only": false,
+    "auction_mode": false
+  },
+  "binding": {
+    "portfolio_id": "11111111-1111-1111-1111-111111111111",
+    "can_view": true,
+    "can_trade": false,
+    "can_transfer": false
+  },
+  "balances": [
+    {
+      "portfolio_id": "11111111-1111-1111-1111-111111111111",
+      "currency": "USD",
+      "available": "10",
+      "held": "0"
+    }
+  ]
+}

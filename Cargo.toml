@@ -4,6 +4,7 @@ members = [
     "crates/pauli-coinbase",
     "crates/pauli-reconcile",
     "crates/pauli-recovery",
+    "crates/pauli-intent",
 ]
 resolver = "3"
 
