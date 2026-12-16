@@ -1,11 +1,12 @@
-//! Public Coinbase Advanced Trade product discovery.
+//! Coinbase Advanced Trade connectivity.
 //!
-//! This module performs unauthenticated reads only.
-//! It does not load credentials or submit orders.
+//! Public product discovery and authenticated read-only operations.
+//! No order submission or transfer operations are exposed.
 
 pub mod authenticated;
 pub mod history;
 pub mod reconciliation;
+pub mod snapshots;
 
 use std::error::Error;
 use std::fmt;
@@ -43,12 +44,6 @@ fn invalid(error: impl fmt::Display) -> CoinbaseError {
     CoinbaseError::new(error.to_string())
 }
 
-/// Selected fields from Coinbase's public product response.
-///
-/// Decimal strings are preserved exactly. Unknown response fields
-/// are ignored by serde.
-///
-/// These fields are not a complete set of trading constraints.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PublicProduct {
     pub product_id: String,
@@ -68,13 +63,6 @@ pub struct PublicProduct {
 }
 
 impl PublicProduct {
-    /// Builds spot instrument metadata using exact integer arithmetic.
-    ///
-    /// Minimum base size is rounded upward to a whole internal lot.
-    /// Price tick size comes from price_increment, not quote_increment.
-    ///
-    /// This does not establish account eligibility or permission to
-    /// trade. Minimum notional and other constraints remain separate.
     pub fn instrument_spec(&self) -> Result<InstrumentSpec, CoinbaseError> {
         validate_product_id(&self.product_id)?;
 
@@ -127,10 +115,7 @@ impl PublicProduct {
     }
 }
 
-/// A blocking client intended for startup checks and CLI tools.
-///
-/// A future streaming service should own its network I/O separately
-/// from the order-state processing loop.
+/// Blocking client for startup checks and CLI tools.
 pub struct PublicClient {
     http: Client,
 }
@@ -160,7 +145,6 @@ impl PublicClient {
             .error_for_status()
             .map_err(invalid)?;
 
-        // Enforce a limit while reading, even if Content-Length is absent.
         let mut body = Vec::new();
 
         response
@@ -186,10 +170,6 @@ impl PublicClient {
     }
 }
 
-/// Parses a positive fixed decimal with at most 18 fractional digits.
-///
-/// Scientific notation, signs, whitespace and zero are rejected.
-/// The unscaled coefficient must fit in u64.
 pub fn parse_increment(value: &str) -> Result<DecimalIncrement, CoinbaseError> {
     if value.is_empty() || value.len() > 40 {
         return Err(CoinbaseError::new("invalid decimal length"));

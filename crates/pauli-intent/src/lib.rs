@@ -1,11 +1,12 @@
-//! Trading intent and offline order preparation.
+//! Trading intent and order preparation.
 //!
-//! Snapshot preflight checks operate on caller-supplied evidence.
-//! Evidence authentication and live collection remain separate concerns.
+//! Live collection provides read-only Coinbase observations.
+//! Risk approval authentication and external submission remain separate.
 //!
 //! This crate does not submit orders or coordinate multiple legs.
 
 pub mod approval;
+pub mod collection;
 pub mod context;
 pub mod decimal;
 pub mod identity;

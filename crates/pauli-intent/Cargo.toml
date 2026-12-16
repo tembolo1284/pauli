@@ -1,6 +1,6 @@
 [package]
 name = "pauli-intent"
-description = "Trading intent and offline execution preparation for Pauli"
+description = "Trading intent and execution preparation for Pauli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 pauli-core = { path = "../pauli-core" }
+pauli-coinbase = { path = "../pauli-coinbase" }
+
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

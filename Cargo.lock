@@ -622,6 +622,7 @@ dependencies = [
 name = "pauli-intent"
 version = "0.1.0"
 dependencies = [
+ "pauli-coinbase",
  "pauli-core",
  "serde",
  "serde_json",
