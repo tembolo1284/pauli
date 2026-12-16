@@ -1,9 +1,10 @@
 //! Coinbase Advanced Trade connectivity.
 //!
-//! Public product discovery and authenticated read-only operations.
-//! No order submission or transfer operations are exposed.
+//! Public market observations and authenticated reads/order preview.
+//! No order creation, cancellation or transfer operations are exposed.
 
 pub mod authenticated;
+pub mod book;
 pub mod history;
 pub mod reconciliation;
 pub mod snapshots;
@@ -115,7 +116,6 @@ impl PublicProduct {
     }
 }
 
-/// Blocking client for startup checks and CLI tools.
 pub struct PublicClient {
     http: Client,
 }

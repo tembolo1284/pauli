@@ -1,0 +1,27 @@
+{
+  "clean": {
+    "preview_id": "fictional-preview-1",
+    "order_total": "9.09",
+    "commission_total": "0.09",
+    "errs": [],
+    "warning": []
+  },
+  "warning": {
+    "preview_id": "fictional-preview-2",
+    "order_total": "9.09",
+    "commission_total": "0.09",
+    "errs": [],
+    "warning": [
+      "UNKNOWN"
+    ]
+  },
+  "rejected": {
+    "preview_id": "",
+    "order_total": "9.09",
+    "commission_total": "0.09",
+    "errs": [
+      "FICTIONAL_INSUFFICIENT_FUNDS"
+    ],
+    "warning": []
+  }
+}

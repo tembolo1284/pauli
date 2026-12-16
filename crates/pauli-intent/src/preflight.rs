@@ -1,10 +1,10 @@
-//! Snapshot-based checks for the first spot-buy preparation path.
+//! Snapshot-based checks for the initial spot-buy preparation path.
 //!
-//! Success does not reserve balances or authorize submission.
-//! Evidence may change after observation.
+//! Balance rejection is returned as structured data.
+//! Invalid evidence, unsupported instructions and other failed checks
+//! remain errors.
 //!
-//! This initial policy supports buys only. A later sell path must define
-//! fee currency and asset reservation behavior explicitly.
+//! Passing does not reserve balances or authorize submission.
 
 use std::cmp::Ordering;
 
@@ -27,6 +27,26 @@ pub struct PreflightAssessment {
     pub trade_permission_available: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectionCode {
+    InsufficientQuoteBalance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreflightRejection {
+    pub code: RejectionCode,
+    pub currency: String,
+    pub required_with_buffer: String,
+    pub available_balance: String,
+}
+
+#[derive(Debug)]
+pub enum PreflightDecision {
+    Passed(Box<PreflightAssessment>),
+    Rejected(PreflightRejection),
+}
+
+/// Compatibility wrapper for existing callers.
 pub fn check_preflight(
     intent: &OrderIntent,
     approval: &RiskApproval,
@@ -35,6 +55,27 @@ pub fn check_preflight(
     policy: PreflightPolicy,
     now: u64,
 ) -> Result<PreflightAssessment, IntentError> {
+    match evaluate_preflight(intent, approval, limits, context, policy, now)? {
+        PreflightDecision::Passed(assessment) => Ok(*assessment),
+        PreflightDecision::Rejected(rejection) => Err(failure(format!(
+            "{:?}: required {} {}, available {} {}",
+            rejection.code,
+            rejection.required_with_buffer,
+            rejection.currency,
+            rejection.available_balance,
+            rejection.currency,
+        ))),
+    }
+}
+
+pub fn evaluate_preflight(
+    intent: &OrderIntent,
+    approval: &RiskApproval,
+    limits: &ExecutionLimits,
+    context: &PreflightContext,
+    policy: PreflightPolicy,
+    now: u64,
+) -> Result<PreflightDecision, IntentError> {
     if policy.max_snapshot_age_seconds == 0 || policy.max_snapshot_age_seconds > 300 {
         return Err(failure("snapshot age limit must be 1 to 300 seconds"));
     }
@@ -82,7 +123,6 @@ pub fn check_preflight(
         return Err(failure("product is not enabled for this execution policy"));
     }
 
-    // limit_only is compatible with the supported GTC limit payload.
     if rules.post_only && !intent.post_only() {
         return Err(failure("product requires post-only orders"));
     }
@@ -146,7 +186,6 @@ pub fn check_preflight(
             return Err(failure("balance evidence crosses portfolio scope"));
         }
 
-        // Validate retained values even for currencies not selected.
         ExactDecimal::parse(&evidence.available)?;
         ExactDecimal::parse(&evidence.held)?;
 
@@ -162,17 +201,22 @@ pub fn check_preflight(
     let available = ExactDecimal::parse(&balance.available)?;
 
     if available.compare(required)? == Ordering::Less {
-        return Err(failure("available quote balance is insufficient"));
+        return Ok(PreflightDecision::Rejected(PreflightRejection {
+            code: RejectionCode::InsufficientQuoteBalance,
+            currency: rules.quote_currency.clone(),
+            required_with_buffer: required.to_string(),
+            available_balance: available.to_string(),
+        }));
     }
 
-    Ok(PreflightAssessment {
+    Ok(PreflightDecision::Passed(Box::new(PreflightAssessment {
         prepared,
         required_currency: rules.quote_currency.clone(),
         limit_notional: notional.to_string(),
         required_with_buffer: required.to_string(),
         available_balance: available.to_string(),
         trade_permission_available: context.binding.can_trade,
-    })
+    })))
 }
 
 fn positive(value: &str) -> Result<ExactDecimal, IntentError> {

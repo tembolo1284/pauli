@@ -1,14 +1,12 @@
-//! Read-only Coinbase account connectivity using Ed25519.
+//! Coinbase account reads and order preview using Ed25519.
 //!
 //! Credentials are loaded from an explicitly selected dotenv file.
-//! This module does not modify process environment variables.
+//! Process environment variables are not modified.
 //!
-//! Supported secrets are standard-base64 Ed25519 seeds (32 bytes)
-//! or seed-plus-public-key pairs (64 bytes). PEM is not supported here.
+//! Supports standard-base64 Ed25519 seeds and seed/public-key pairs.
 //!
-//! Both standalone and organization-qualified API key IDs are accepted.
-//!
-//! No order submission, cancellation or transfer methods are exposed.
+//! The only POST operation exposed is order preview.
+//! No order creation, cancellation or transfer methods are exposed.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
@@ -18,25 +16,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
-use reqwest::blocking::Client;
-use serde::Deserialize;
+use reqwest::blocking::{Client, Response};
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::CoinbaseError;
+use crate::{CoinbaseError, parse_increment, validate_product_id};
 
 const HOST: &str = "api.coinbase.com";
 const ACCOUNTS_PATH: &str = "/api/v3/brokerage/accounts";
 const PERMISSIONS_PATH: &str = "/api/v3/brokerage/key_permissions";
 const ORDERS_PATH: &str = "/api/v3/brokerage/orders/historical/batch";
 const FILLS_PATH: &str = "/api/v3/brokerage/orders/historical/fills";
+const PREVIEW_PATH: &str = "/api/v3/brokerage/orders/preview";
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PAGES: usize = 100;
 const MAX_ACCOUNTS: usize = 25_000;
 
-/// Intentionally does not implement Debug.
 pub struct ReadOnlyClient {
     http: Client,
     key_name: String,
@@ -87,9 +85,105 @@ struct AccountsPage {
     cursor: Option<String>,
 }
 
+/// Restricted preview shape. Fields are private so construction goes
+/// through validation.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewRequest {
+    product_id: String,
+    side: String,
+    retail_portfolio_id: String,
+    order_configuration: PreviewConfiguration,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewConfiguration {
+    limit_limit_gtc: PreviewLimit,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewLimit {
+    base_size: String,
+    limit_price: String,
+    post_only: bool,
+}
+
+impl PreviewRequest {
+    /// Converts the existing prepared order payload into a preview.
+    ///
+    /// client_order_id is validated and removed because preview does
+    /// not create a destination order.
+    pub fn from_order_payload(mut payload: Value) -> Result<Self, CoinbaseError> {
+        let object = payload
+            .as_object_mut()
+            .ok_or_else(|| failure("expected an order payload object"))?;
+
+        let client_id = object
+            .remove("client_order_id")
+            .ok_or_else(|| failure("order payload lacks client order ID"))?;
+
+        let client_id = client_id
+            .as_str()
+            .ok_or_else(|| failure("client order ID must be a string"))?;
+
+        pauli_core::ClientOrderId::new(client_id)
+            .map_err(|_| failure("invalid client order ID"))?;
+
+        let request: Self = serde_json::from_value(payload)
+            .map_err(|_| failure("unsupported preview payload shape"))?;
+
+        validate_product_id(&request.product_id)?;
+
+        if !matches!(request.side.as_str(), "BUY" | "SELL") {
+            return Err(failure("unsupported preview side"));
+        }
+
+        if !valid_portfolio_id(&request.retail_portfolio_id) {
+            return Err(failure("invalid preview portfolio ID"));
+        }
+
+        let limit = &request.order_configuration.limit_limit_gtc;
+
+        parse_increment(&limit.base_size)
+            .map_err(|_| failure("invalid positive preview base size"))?;
+
+        parse_increment(&limit.limit_price)
+            .map_err(|_| failure("invalid positive preview limit price"))?;
+
+        Ok(request)
+    }
+}
+
+/// Selected preview response fields.
+///
+/// Errors and warnings are required. Their absence must not silently
+/// become an empty list.
+#[derive(Debug, Deserialize)]
+pub struct OrderPreview {
+    pub errs: Vec<String>,
+    pub warning: Vec<String>,
+    pub preview_id: Option<String>,
+    pub order_total: Option<String>,
+    pub commission_total: Option<String>,
+}
+
+impl OrderPreview {
+    /// Reports a preview without explicit errors or warnings.
+    ///
+    /// This does not authorize submission or reserve funds.
+    pub fn has_clean_preview(&self) -> bool {
+        self.errs.is_empty()
+            && self.warning.is_empty()
+            && self
+                .preview_id
+                .as_ref()
+                .is_some_and(|value| !value.trim().is_empty())
+    }
+}
+
 impl ReadOnlyClient {
-    /// Loads only the named file. Existing environment variables are
-    /// neither read as overrides nor changed.
     pub fn from_env_file(path: impl AsRef<Path>) -> Result<Self, CoinbaseError> {
         let entries =
             dotenvy::from_path_iter(path).map_err(|_| failure("cannot open credential file"))?;
@@ -99,9 +193,7 @@ impl ReadOnlyClient {
         for entry in entries {
             let (name, value) = entry.map_err(|_| failure("cannot parse credential file"))?;
 
-            let value = Zeroizing::new(value);
-
-            if values.insert(name, value).is_some() {
+            if values.insert(name, Zeroizing::new(value)).is_some() {
                 return Err(failure("duplicate variable in credential file"));
             }
         }
@@ -138,10 +230,6 @@ impl ReadOnlyClient {
         self.get(PERMISSIONS_PATH, &[])
     }
 
-    /// Checks permissions before reading paginated account data.
-    ///
-    /// Results are limited to accounts visible to this key.
-    /// Balances remain decimal strings, not floating-point numbers.
     pub fn accounts(&self) -> Result<Vec<Account>, CoinbaseError> {
         self.key_permissions()?.validate_read_only()?;
 
@@ -196,23 +284,52 @@ impl ReadOnlyClient {
         Err(failure("account pagination limit exceeded"))
     }
 
+    /// Requests a venue preview, never order creation.
+    ///
+    /// Local balance checks can independently reject the proposed order.
+    /// Preview is useful for observing venue validation in that case.
+    pub fn preview_order(&self, request: &PreviewRequest) -> Result<OrderPreview, CoinbaseError> {
+        let permissions: crate::snapshots::PortfolioPermissions =
+            self.get(PERMISSIONS_PATH, &[])?;
+
+        permissions.validate_read_only()?;
+
+        if permissions.portfolio_uuid != request.retail_portfolio_id {
+            return Err(failure("preview portfolio differs from API key scope"));
+        }
+
+        let body =
+            serde_json::to_vec(request).map_err(|_| failure("cannot encode preview request"))?;
+
+        if body.len() > 16 * 1024 {
+            return Err(failure("preview request exceeds size limit"));
+        }
+
+        let token = Zeroizing::new(self.token("POST", PREVIEW_PATH)?);
+
+        let response = self
+            .http
+            .post(format!("https://{HOST}{PREVIEW_PATH}"))
+            .bearer_auth(token.as_str())
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .map_err(|_| failure("order preview HTTP request failed"))?;
+
+        decode_response(response)
+    }
+
     pub(crate) fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, CoinbaseError> {
-        let fixed_endpoint = matches!(
-            path,
-            ACCOUNTS_PATH | PERMISSIONS_PATH | ORDERS_PATH | FILLS_PATH
-        );
-
-        let order_lookup = crate::reconciliation::is_order_lookup_path(path);
-
-        if !fixed_endpoint && !order_lookup {
+        if !allowed_request("GET", path) {
             return Err(failure("unsupported authenticated endpoint"));
         }
 
-        let token = Zeroizing::new(self.token(path)?);
+        let token = Zeroizing::new(self.token("GET", path)?);
 
         let response = self
             .http
@@ -223,35 +340,10 @@ impl ReadOnlyClient {
             .send()
             .map_err(|_| failure("authenticated HTTP request failed"))?;
 
-        let status = response.status();
-
-        if !status.is_success() {
-            // An error, including 404, does not prove that an uncertain
-            // submission was never accepted.
-            //
-            // Do not include tokens, credentials or response bodies.
-            return Err(failure(format!(
-                "Coinbase returned HTTP {}",
-                status.as_u16()
-            )));
-        }
-
-        let mut body = Zeroizing::new(Vec::new());
-
-        response
-            .take((MAX_RESPONSE_BYTES + 1) as u64)
-            .read_to_end(&mut body)
-            .map_err(|_| failure("cannot read authenticated response"))?;
-
-        if body.len() > MAX_RESPONSE_BYTES {
-            return Err(failure("authenticated response exceeds size limit"));
-        }
-
-        serde_json::from_slice(body.as_slice())
-            .map_err(|_| failure("invalid authenticated response schema"))
+        decode_response(response)
     }
 
-    fn token(&self, path: &str) -> Result<String, CoinbaseError> {
+    fn token(&self, method: &str, path: &str) -> Result<String, CoinbaseError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| failure("system clock is before Unix epoch"))?
@@ -265,6 +357,7 @@ impl ReadOnlyClient {
         sign_token(
             &self.key_name,
             &self.signing_key,
+            method,
             path,
             now,
             &URL_SAFE_NO_PAD.encode(random),
@@ -272,13 +365,49 @@ impl ReadOnlyClient {
     }
 }
 
+fn decode_response<T: DeserializeOwned>(response: Response) -> Result<T, CoinbaseError> {
+    let status = response.status();
+
+    if !status.is_success() {
+        return Err(failure(format!(
+            "Coinbase returned HTTP {}",
+            status.as_u16()
+        )));
+    }
+
+    let mut body = Zeroizing::new(Vec::new());
+
+    response
+        .take((MAX_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|_| failure("cannot read authenticated response"))?;
+
+    if body.len() > MAX_RESPONSE_BYTES {
+        return Err(failure("authenticated response exceeds size limit"));
+    }
+
+    serde_json::from_slice(body.as_slice())
+        .map_err(|_| failure("invalid authenticated response schema"))
+}
+
+fn allowed_request(method: &str, path: &str) -> bool {
+    match method {
+        "GET" => {
+            matches!(
+                path,
+                ACCOUNTS_PATH | PERMISSIONS_PATH | ORDERS_PATH | FILLS_PATH
+            ) || crate::reconciliation::is_order_lookup_path(path)
+        }
+        "POST" => path == PREVIEW_PATH,
+        _ => false,
+    }
+}
+
 fn validate_key_name(value: &str) -> Result<(), CoinbaseError> {
-    // Accept standalone key identifiers.
     if valid_component(value) {
         return Ok(());
     }
 
-    // Also accept organization-qualified key identifiers.
     let parts: Vec<_> = value.split('/').collect();
 
     if parts.len() == 4
@@ -301,6 +430,17 @@ fn valid_component(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn valid_portfolio_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
+            }
+        })
 }
 
 fn parse_secret(value: &str) -> Result<SigningKey, CoinbaseError> {
@@ -340,10 +480,15 @@ fn parse_secret(value: &str) -> Result<SigningKey, CoinbaseError> {
 fn sign_token(
     key_name: &str,
     key: &SigningKey,
+    method: &str,
     path: &str,
     now: u64,
     nonce: &str,
 ) -> Result<String, CoinbaseError> {
+    if !allowed_request(method, path) {
+        return Err(failure("unsupported authenticated request"));
+    }
+
     let expires = now
         .checked_add(120)
         .ok_or_else(|| failure("token timestamp overflow"))?;
@@ -360,7 +505,7 @@ fn sign_token(
         "iss": "cdp",
         "nbf": now,
         "exp": expires,
-        "uri": format!("GET {HOST}{path}"),
+        "uri": format!("{method} {HOST}{path}"),
     });
 
     let header = serde_json::to_vec(&header).map_err(|_| failure("cannot encode token header"))?;
@@ -412,51 +557,46 @@ mod tests {
             "organizations/org/incorrect/key",
             "organizations/org/apiKeys/key/extra",
         ] {
-            assert!(
-                validate_key_name(value).is_err(),
-                "unexpectedly accepted {value:?}"
-            );
+            assert!(validate_key_name(value).is_err());
         }
 
         assert!(validate_key_name(&"a".repeat(129)).is_err());
     }
 
     #[test]
-    fn generated_token_has_valid_signature_and_request_claims() {
+    fn generated_tokens_have_valid_signatures_and_method_specific_claims() {
         let key = SigningKey::from_bytes(&[7_u8; 32]);
         let key_id = "12345678-1234-1234-1234-123456789abc";
 
-        let token = sign_token(key_id, &key, ACCOUNTS_PATH, 1_000, "test-nonce").unwrap();
+        for (method, path) in [("GET", ACCOUNTS_PATH), ("POST", PREVIEW_PATH)] {
+            let token = sign_token(key_id, &key, method, path, 1_000, "test-nonce").unwrap();
 
-        let parts: Vec<_> = token.split('.').collect();
-        assert_eq!(parts.len(), 3);
+            let parts: Vec<_> = token.split('.').collect();
+            assert_eq!(parts.len(), 3);
 
-        let message = format!("{}.{}", parts[0], parts[1]);
-        let signature_bytes = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
-        let signature = Signature::from_slice(&signature_bytes).unwrap();
+            let message = format!("{}.{}", parts[0], parts[1]);
+            let signature_bytes = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+            let signature = Signature::from_slice(&signature_bytes).unwrap();
 
-        key.verifying_key()
-            .verify(message.as_bytes(), &signature)
-            .unwrap();
+            key.verifying_key()
+                .verify(message.as_bytes(), &signature)
+                .unwrap();
 
-        let header: serde_json::Value =
-            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+            let header: Value =
+                serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
 
-        assert_eq!(header["alg"], "EdDSA");
-        assert_eq!(header["kid"], key_id);
-        assert_eq!(header["nonce"], "test-nonce");
+            let claims: Value =
+                serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
 
-        let claims: serde_json::Value =
-            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
-
-        assert_eq!(claims["sub"], key_id);
-        assert_eq!(claims["iss"], "cdp");
-        assert_eq!(claims["nbf"], 1_000);
-        assert_eq!(claims["exp"], 1_120);
-        assert_eq!(
-            claims["uri"],
-            "GET api.coinbase.com/api/v3/brokerage/accounts"
-        );
+            assert_eq!(header["alg"], "EdDSA");
+            assert_eq!(header["kid"], key_id);
+            assert_eq!(header["nonce"], "test-nonce");
+            assert_eq!(claims["sub"], key_id);
+            assert_eq!(claims["iss"], "cdp");
+            assert_eq!(claims["nbf"], 1_000);
+            assert_eq!(claims["exp"], 1_120);
+            assert_eq!(claims["uri"], format!("{method} api.coinbase.com{path}"));
+        }
     }
 
     #[test]
@@ -468,7 +608,6 @@ mod tests {
             STANDARD.encode(key.to_keypair_bytes()),
         ] {
             let parsed = parse_secret(&encoded).unwrap();
-
             assert_eq!(parsed.verifying_key(), key.verifying_key());
         }
     }
@@ -489,7 +628,6 @@ mod tests {
     fn inconsistent_keypair_is_rejected() {
         let key = SigningKey::from_bytes(&[9_u8; 32]);
         let mut pair = key.to_keypair_bytes();
-
         pair[63] ^= 1;
 
         assert!(parse_secret(&STANDARD.encode(pair)).is_err());
@@ -522,5 +660,17 @@ mod tests {
             .validate_read_only()
             .is_ok()
         );
+    }
+
+    #[test]
+    fn order_creation_and_cancellation_are_not_allowed() {
+        assert!(!allowed_request("POST", "/api/v3/brokerage/orders"));
+        assert!(!allowed_request(
+            "POST",
+            "/api/v3/brokerage/orders/batch_cancel"
+        ));
+        assert!(!allowed_request("GET", PREVIEW_PATH));
+        assert!(!allowed_request("DELETE", ACCOUNTS_PATH));
+        assert!(allowed_request("POST", PREVIEW_PATH));
     }
 }

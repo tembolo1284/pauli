@@ -1,28 +1,29 @@
-//! Read-only live snapshot collection and buy preflight.
+//! Live snapshot preflight with optional venue preview.
 //!
 //! Usage:
 //! cargo run -p pauli-intent --example live_preflight -- \
-//!     ENV_FILE PRODUCT LOTS LIMIT_TICKS
+//!     ENV_FILE PRODUCT LOTS LIMIT_TICKS [--venue-preview]
 //!
-//! Lots and ticks use the product increments returned by Coinbase.
+//! The optional request goes only to Coinbase's preview endpoint.
+//! A local insufficient-balance rejection remains a rejection even if
+//! the preview request is performed.
 //!
-//! The approval is an explicitly simulated risk decision.
-//! No order is submitted and no funds are reserved.
+//! Risk approval is simulated. No order creation is implemented.
 
 use std::error::Error;
 use std::num::NonZeroU64;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pauli_coinbase::PublicClient;
-use pauli_coinbase::authenticated::ReadOnlyClient;
+use pauli_coinbase::authenticated::{PreviewRequest, ReadOnlyClient};
 use pauli_core::{ClientOrderId, NewOrder, OrderKind, PriceTicks, Quantity, Side, TimeInForce};
 use pauli_intent::approval::RiskApproval;
 use pauli_intent::collection::collect_context;
 use pauli_intent::context::PreflightPolicy;
 use pauli_intent::identity::ExecutionIdentity;
 use pauli_intent::intent::OrderIntent;
-use pauli_intent::preflight::check_preflight;
-use pauli_intent::preparation::ExecutionLimits;
+use pauli_intent::preflight::{PreflightDecision, evaluate_preflight};
+use pauli_intent::preparation::{ExecutionLimits, prepare_order};
 
 fn now_seconds() -> Result<u64, Box<dyn Error>> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
@@ -31,9 +32,15 @@ fn now_seconds() -> Result<u64, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
 
-    if arguments.len() != 4 {
-        return Err("provide ENV_FILE PRODUCT LOTS LIMIT_TICKS".into());
-    }
+    let venue_preview = match arguments.as_slice() {
+        [_, _, _, _] => false,
+        [_, _, _, _, flag] if flag == "--venue-preview" => true,
+        _ => {
+            return Err("provide ENV_FILE PRODUCT LOTS LIMIT_TICKS \
+                 [--venue-preview]"
+                .into());
+        }
+    };
 
     let lots: u64 = arguments[2].parse()?;
     let ticks: u64 = arguments[3].parse()?;
@@ -45,13 +52,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("Collected Coinbase product, portfolio and balance evidence");
     println!("Product: {}", collected.context.product.product_id);
-    println!(
-        "Quote currency: {}",
-        collected.context.product.quote_currency
-    );
 
     if collected.context.product.quote_currency != "USD" {
-        return Err("this example currently supports USD quote products only".into());
+        return Err("this example supports USD quote products only".into());
     }
 
     let now = now_seconds()?;
@@ -76,7 +79,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         true,
     )?;
 
-    // Simulated approval only. A real riskrt integration is still needed.
     let approval = RiskApproval::from_trusted_service(
         ClientOrderId::new("simulated-readonly-approval")?,
         intent.fingerprint(),
@@ -84,14 +86,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         now.checked_add(60).ok_or("approval timestamp overflow")?,
     )?;
 
-    // Example policy: at most $25 limit-price notional, excluding fees.
     let limits = ExecutionLimits::new(
         NonZeroU64::new(lots).ok_or("lots must be positive")?,
         NonZeroU64::new(2_500).unwrap(),
         2,
     )?;
 
-    let assessment = check_preflight(
+    let decision = evaluate_preflight(
         &intent,
         &approval,
         &limits,
@@ -103,22 +104,71 @@ fn main() -> Result<(), Box<dyn Error>> {
         now_seconds()?,
     )?;
 
-    println!("Snapshot preflight passed with a simulated risk approval");
-    println!(
-        "Required with configured buffer: {} {}",
-        assessment.required_with_buffer, assessment.required_currency,
-    );
-    println!(
-        "Trade permission available: {}",
-        assessment.trade_permission_available,
-    );
+    let local_passed = match decision {
+        PreflightDecision::Passed(assessment) => {
+            println!("Local snapshot preflight: passed");
+            println!(
+                "Required: {} {}",
+                assessment.required_with_buffer, assessment.required_currency,
+            );
+            println!(
+                "Available: {} {}",
+                assessment.available_balance, assessment.required_currency,
+            );
+            true
+        }
+        PreflightDecision::Rejected(rejection) => {
+            println!("Local snapshot preflight: {:?}", rejection.code);
+            println!(
+                "Required: {} {}",
+                rejection.required_with_buffer, rejection.currency,
+            );
+            println!(
+                "Available: {} {}",
+                rejection.available_balance, rejection.currency,
+            );
+            false
+        }
+    };
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(assessment.prepared.payload())?
-    );
+    if !venue_preview {
+        println!("No venue preview requested; no order submitted.");
 
-    println!("Read-only run complete; no order submitted or funds reserved.");
+        if !local_passed {
+            return Err("local preflight rejected the proposed order".into());
+        }
+
+        return Ok(());
+    }
+
+    println!("Requesting venue simulation only; local decision remains in force");
+
+    // This constructs a previewable payload. It does not override the
+    // balance rejection or create a submission authorization.
+    let prepared = prepare_order(&intent, &approval, &limits, now_seconds()?)?;
+
+    let request = PreviewRequest::from_order_payload(serde_json::to_value(prepared.payload())?)?;
+
+    let preview = private.preview_order(&request)?;
+
+    println!("Venue preview received");
+    println!("Venue errors: {:?}", preview.errs);
+    println!("Venue warnings: {:?}", preview.warning);
+    println!("Clean venue preview: {}", preview.has_clean_preview());
+
+    if let Some(value) = &preview.order_total {
+        println!("Venue order total: {value}");
+    }
+
+    if let Some(value) = &preview.commission_total {
+        println!("Venue commission estimate: {value}");
+    }
+
+    println!("Preview complete; no order submitted or funds reserved.");
+
+    if !local_passed || !preview.has_clean_preview() {
+        return Err("local rejection or venue preview requires investigation".into());
+    }
 
     Ok(())
 }

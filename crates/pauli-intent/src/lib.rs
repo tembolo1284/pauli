@@ -1,16 +1,16 @@
-//! Trading intent and order preparation.
-//!
-//! Live collection provides read-only Coinbase observations.
-//! Risk approval authentication and external submission remain separate.
+//! Trading intent, preparation and read-only preview evidence.
 //!
 //! This crate does not submit orders or coordinate multiple legs.
+//! Risk approval authentication and balance reservations remain separate.
 
 pub mod approval;
 pub mod collection;
 pub mod context;
 pub mod decimal;
+pub mod evidence;
 pub mod identity;
 pub mod intent;
+pub mod market;
 pub mod preflight;
 pub mod preparation;
 
