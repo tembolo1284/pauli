@@ -1,0 +1,37 @@
+{
+  "lookup": {
+    "order": {
+      "order_id": "venue-order-1",
+      "client_order_id": "demo-client-1",
+      "product_id": "BTC-USD",
+      "retail_portfolio_id": "11111111-1111-1111-1111-111111111111",
+      "product_type": "SPOT",
+      "side": "BUY",
+      "status": "OPEN",
+      "size_in_quote": false,
+      "pending_cancel": false,
+      "filled_size": "0.005",
+      "order_configuration": {
+        "limit_limit_gtc": {
+          "base_size": "0.0200",
+          "limit_price": "99.9900",
+          "post_only": true
+        }
+      }
+    }
+  },
+  "acknowledged": {
+    "results": [{
+      "order_id": "venue-order-1",
+      "success": true,
+      "failure_reason": "UNKNOWN_CANCEL_FAILURE_REASON"
+    }]
+  },
+  "declined": {
+    "results": [{
+      "order_id": "venue-order-1",
+      "success": false,
+      "failure_reason": "UNKNOWN_CANCEL_ORDER"
+    }]
+  }
+}

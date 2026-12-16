@@ -1,4 +1,4 @@
-//! Restricted trading-key HTTP session.
+//! Restricted Coinbase HTTP session for trading or View-only credentials.
 //!
 //! No automatic request retries or redirects.
 //! Credentials are never included in errors or Debug output.
@@ -11,6 +11,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
+use pauli_coinbase::reconciliation::order_lookup_path;
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -24,6 +25,8 @@ const HOST: &str = "api.coinbase.com";
 const PERMISSIONS: &str = "/api/v3/brokerage/key_permissions";
 const HISTORY: &str = "/api/v3/brokerage/orders/historical/batch";
 const ORDERS: &str = "/api/v3/brokerage/orders";
+const CANCEL: &str = "/api/v3/brokerage/orders/batch_cancel";
+const LOOKUP_PREFIX: &str = "/api/v3/brokerage/orders/historical/";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TradingKeyInfo {
@@ -53,10 +56,19 @@ pub(crate) struct TradingSession {
     http: Client,
     key_id: String,
     signing_key: SigningKey,
+    read_only: bool,
 }
 
 impl TradingSession {
     pub(crate) fn from_env_file(path: impl AsRef<Path>) -> Result<Self, SubmitError> {
+        Self::load(path.as_ref(), false)
+    }
+
+    pub(crate) fn readonly_from_env_file(path: &Path) -> Result<Self, SubmitError> {
+        Self::load(path, true)
+    }
+
+    fn load(path: &Path, read_only: bool) -> Result<Self, SubmitError> {
         let entries =
             dotenvy::from_path_iter(path).map_err(|_| failure("cannot open credential file"))?;
 
@@ -70,19 +82,28 @@ impl TradingSession {
             }
         }
 
+        let (name_var, secret_var) = if read_only {
+            ("COINBASE_API_KEY_NAME", "COINBASE_API_SECRET")
+        } else {
+            (
+                "COINBASE_TRADING_API_KEY_NAME",
+                "COINBASE_TRADING_API_SECRET",
+            )
+        };
+
         let key_id = values
-            .get("COINBASE_TRADING_API_KEY_NAME")
-            .ok_or_else(|| failure("missing COINBASE_TRADING_API_KEY_NAME"))?
+            .get(name_var)
+            .ok_or_else(|| failure(format!("missing {name_var}")))?
             .as_str()
             .to_owned();
 
         if !valid_key_id(&key_id) {
-            return Err(failure("invalid trading key identifier"));
+            return Err(failure("invalid API key identifier"));
         }
 
         let secret = values
-            .get("COINBASE_TRADING_API_SECRET")
-            .ok_or_else(|| failure("missing COINBASE_TRADING_API_SECRET"))?;
+            .get(secret_var)
+            .ok_or_else(|| failure(format!("missing {secret_var}")))?;
 
         let signing_key = parse_secret(secret)?;
 
@@ -100,12 +121,23 @@ impl TradingSession {
             http,
             key_id,
             signing_key,
+            read_only,
         })
     }
 
     pub(crate) fn permissions(&self) -> Result<TradingKeyInfo, SubmitError> {
         let info: TradingKeyInfo = self.get(PERMISSIONS, &[])?;
-        info.validate()?;
+        if self.read_only {
+            if !info.can_view
+                || info.can_trade
+                || info.can_transfer
+                || info.portfolio_uuid.is_empty()
+            {
+                return Err(failure("expected a portfolio-scoped View-only key"));
+            }
+        } else {
+            info.validate()?;
+        }
         Ok(info)
     }
 
@@ -133,6 +165,11 @@ impl TradingSession {
         }
 
         Ok(())
+    }
+
+    pub(crate) fn lookup_order(&self, order_id: &str) -> Result<Value, SubmitError> {
+        let path = order_lookup_path(order_id).map_err(|error| failure(error.to_string()))?;
+        self.get(&path, &[])
     }
 
     fn get<T: DeserializeOwned>(
@@ -174,6 +211,19 @@ impl TradingSession {
     }
 
     pub(crate) fn submit_order(&self, payload: &Value) -> Result<HttpReply, TransportFailure> {
+        self.post(ORDERS, payload)
+    }
+
+    pub(crate) fn cancel_order(&self, order_id: &str) -> Result<HttpReply, TransportFailure> {
+        order_lookup_path(order_id).map_err(|_| TransportFailure::Connection)?;
+        self.post(CANCEL, &json!({"order_ids": [order_id]}))
+    }
+
+    fn post(&self, path: &str, payload: &Value) -> Result<HttpReply, TransportFailure> {
+        if self.read_only {
+            return Err(TransportFailure::Connection);
+        }
+
         let body = serde_json::to_vec(payload).map_err(|_| TransportFailure::Connection)?;
 
         if body.len() > 16_384 {
@@ -181,13 +231,13 @@ impl TradingSession {
         }
 
         let token = Zeroizing::new(
-            self.token("POST", ORDERS)
+            self.token("POST", path)
                 .map_err(|_| TransportFailure::Connection)?,
         );
 
         let response = self
             .http
-            .post(format!("https://{HOST}{ORDERS}"))
+            .post(format!("https://{HOST}{path}"))
             .bearer_auth(token.as_str())
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
@@ -217,7 +267,7 @@ impl TradingSession {
     }
 
     fn token(&self, method: &str, path: &str) -> Result<String, SubmitError> {
-        if !allowed_request(method, path) {
+        if !allowed_request(method, path) || (self.read_only && method != "GET") {
             return Err(failure("unsupported trading-key request"));
         }
 
@@ -262,10 +312,16 @@ impl TradingSession {
 }
 
 fn allowed_request(method: &str, path: &str) -> bool {
-    matches!(
-        (method, path),
-        ("GET", PERMISSIONS) | ("GET", HISTORY) | ("POST", ORDERS)
-    )
+    match method {
+        "GET" => {
+            matches!(path, PERMISSIONS | HISTORY)
+                || path
+                    .strip_prefix(LOOKUP_PREFIX)
+                    .is_some_and(|id| order_lookup_path(id).is_ok())
+        }
+        "POST" => matches!(path, ORDERS | CANCEL),
+        _ => false,
+    }
 }
 
 fn valid_key_id(value: &str) -> bool {
@@ -329,7 +385,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn transfer_and_cancel_paths_are_not_exposed() {
+    fn allowlist_exposes_only_required_paths() {
         assert!(allowed_request("POST", ORDERS));
         assert!(allowed_request("GET", PERMISSIONS));
 
@@ -337,9 +393,23 @@ mod tests {
             "POST",
             "/api/v3/brokerage/portfolios/move_funds"
         ));
+        assert!(allowed_request("POST", CANCEL));
+        assert!(allowed_request(
+            "GET",
+            &format!("{LOOKUP_PREFIX}venue-order-1")
+        ));
+        assert!(!allowed_request(
+            "GET",
+            &format!("{LOOKUP_PREFIX}../accounts")
+        ));
+        assert!(!allowed_request(
+            "GET",
+            &format!("{LOOKUP_PREFIX}order?x=1")
+        ));
+        assert!(!allowed_request("GET", &format!("{LOOKUP_PREFIX}fills")));
         assert!(!allowed_request(
             "POST",
-            "/api/v3/brokerage/orders/batch_cancel"
+            &format!("{LOOKUP_PREFIX}venue-order-1")
         ));
         assert!(!allowed_request("DELETE", ORDERS));
     }

@@ -4,10 +4,10 @@
 
 Default builds support planning, read-only observations and simulation.
 
-The live-trading feature compiles the Coinbase trading adapter.
-
-The submit_approved example can place a real order. The live_key_check
-example performs reads only.
+The `live-trading` feature compiles the authenticated order adapters.
+The `submit_approved` example can place a real order; `cancel_order`
+can request a real cancellation. The `live_key_check` and
+`monitor_order` examples perform reads only.
 
 ## Credentials
 
@@ -82,13 +82,88 @@ A timeout or uncertain response requires reconciliation.
 
 An accepted order may remain open. Acceptance is not execution.
 
-Cancellation and automatic fill monitoring are not implemented in this
-adapter yet. An accepted pilot order must be monitored at Coinbase or
-through the existing read-only lookup tools.
-
 The conservative pilot gate blocks another attempt until the prior
 attempt is reconciled. There is no automatic claim cleanup or
 completion-unblocking mechanism yet.
+
+## Monitoring a saved acceptance
+
+Use the original, canonical `*.attempt.json` file in the durable
+claim directory. Its send-start and accepted outcome siblings must
+exist and agree with the approval, claim timestamps and order identity.
+The historical approval is validated at claim/send-start time, not
+against its current expiry. OfflineOnly claims cannot access Coinbase.
+
+The monitor authenticates with the View-only key and requests one
+historical order using the saved venue ID:
+
+```bash
+cargo run -p pauli-submit --features live-trading --example monitor_order -- \
+  .env_dev "$ATTEMPT_FILE"
+```
+
+Set ATTEMPT_FILE to the exact accepted live claim path. This command
+does not place or cancel any order.
+
+The authenticated portfolio and returned portfolio, order ID, client
+ID, product, side, spot type, base-size units and limit configuration
+must match. Missing or inconsistent fields fail closed. An unfamiliar
+status is unresolved. A partial fill is cumulative base size, not a
+new fill. FILLED requires the full approved quantity. A reported
+terminal status does not establish fee or execution reconciliation.
+
+## Supervised cancellation
+
+A separate, explicit operator confirmation is bound to the exact
+accepted claim's venue order ID and original plan digest. It expires
+after 60 seconds. Cancellation does not need a new trade approval:
+it is intended only to remove outstanding quantity, not create orders.
+
+The following is an operator procedure for an **actual cancellation**,
+not a development or test command. LOCK_DIR must be the same durable
+lock directory used at submission.
+
+```bash
+cargo run -p pauli-submit --features live-trading --example cancel_order -- \
+  --cancel-exact-saved-order .env_dev "$ATTEMPT_FILE" "$LOCK_DIR" operator
+```
+
+The example requires an interactive terminal, shows a read-only
+observation and asks for the exact confirmation. It does not assume
+that the order is still working when the operator confirms.
+
+Under the portfolio lease, cancellation reloads the accepted claim,
+checks both keys' permissions and portfolio scopes, and performs a
+fresh targeted order lookup using the trading key. Only OPEN orders
+with unfilled quantity and no pending cancellation can proceed.
+The elapsed time from lookup start to send must not exceed 15 seconds.
+
+The executor creates and synchronizes a sibling
+`*.attempt.cancel-intent.json` containing the exact target, request,
+operator confirmation and pre-send observation. Only then may it
+send one POST to Coinbase's batch-cancel endpoint, with exactly one
+saved venue order ID. No redirects or retries are permitted.
+
+Once intent evidence exists, subsequent requests are blocked even
+if a process died before sending. An outcome file without its intent
+also blocks a new request. A successful per-order response is an
+acknowledgment, not terminal status. Explicit per-order declines
+and uncertain outcomes also require observation. The classified
+response is retained separately from the outcome persistence result.
+
+Repeat the **read-only** monitor to establish whether the venue reports
+FILLED, CANCELLED, EXPIRED or FAILED. An order may fill during cancellation;
+a cancelled order can have a nonzero cumulative fill. Reconcile individual
+executions and fees before accounting for the terminal order.
+
+Do not remove the original claim, send marker, cancellation intent or
+outcome to enable a repeat request. Do not copy accepted claims into a
+new execution directory. Missing or malformed evidence requires manual
+review, not another POST.
+
+API references:
+- [Get Order](https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/get-order)
+- [Cancel Orders](https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/cancel-order)
 
 ## Scope of current validation
 
@@ -102,9 +177,24 @@ authentication or a riskrt service decision.
 
 ## Verification
 
-Run default and live-feature tests before using a trading key.
+Run these offline commands before using a trading key:
 
-Then run live_key_check, which performs no order creation.
+```bash
+cargo fmt --all
+cargo check --workspace --all-targets --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo check -p pauli-submit --all-targets --features live-trading --locked
+cargo test -p pauli-submit --features live-trading --locked
+cargo clippy -p pauli-submit --all-targets --features live-trading --locked -- -D warnings
+```
+
+These tests do not submit or cancel Coinbase orders. The fixtures are
+fictional. The monitor is a single observation, not a background
+poller, and does not write fills into the recovery journal.
+
+Before a separate authorized pilot, run live_key_check, which performs
+no order creation. Rotate any genuine credentials previously exposed.
 
 A real supervised order requires a new passing preview, a fresh
 operator-approved plan and the explicit submit_approved command.

@@ -1,6 +1,6 @@
 [package]
 name = "pauli-submit"
-description = "Supervised execution planning and submission for Pauli"
+description = "Supervised submission, monitoring and cancellation for Pauli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -44,6 +44,14 @@ required-features = ["live-trading"]
 
 [[example]]
 name = "submit_approved"
+required-features = ["live-trading"]
+
+[[example]]
+name = "monitor_order"
+required-features = ["live-trading"]
+
+[[example]]
+name = "cancel_order"
 required-features = ["live-trading"]
 
 [lints]
