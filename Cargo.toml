@@ -5,6 +5,7 @@ members = [
     "crates/pauli-reconcile",
     "crates/pauli-recovery",
     "crates/pauli-intent",
+    "crates/pauli-submit",
 ]
 resolver = "3"
 

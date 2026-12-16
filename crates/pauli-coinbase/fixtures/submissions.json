@@ -1,0 +1,23 @@
+{
+  "accepted": {
+    "success": true,
+    "success_response": {
+      "order_id": "venue-order-1",
+      "client_order_id": "client-1",
+      "product_id": "BTC-USD",
+      "side": "BUY"
+    }
+  },
+  "declined": {
+    "success": false,
+    "error_response": {
+      "error": "FICTIONAL_INSUFFICIENT_FUND"
+    }
+  },
+  "duplicate": {
+    "success": false,
+    "error_response": {
+      "error": "FICTIONAL_DUPLICATE_ORDER"
+    }
+  }
+}

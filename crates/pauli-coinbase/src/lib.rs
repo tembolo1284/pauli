@@ -1,13 +1,16 @@
 //! Coinbase Advanced Trade connectivity.
 //!
-//! Public market observations and authenticated reads/order preview.
-//! No order creation, cancellation or transfer operations are exposed.
+//! Public market observations, authenticated reads and order preview.
+//! Submission response classification performs no network operations.
+//!
+//! No order creation, cancellation or transfer methods are exposed.
 
 pub mod authenticated;
 pub mod book;
 pub mod history;
 pub mod reconciliation;
 pub mod snapshots;
+pub mod submission;
 
 use std::error::Error;
 use std::fmt;
