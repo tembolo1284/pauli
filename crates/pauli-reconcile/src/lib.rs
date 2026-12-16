@@ -5,8 +5,10 @@
 //! The caller supplies a previously established destination order ID.
 //! Durable account identity and destination bindings are not implemented.
 //!
-//! A plan can contain only a subset of the destination's executions.
+//! A plan can contain only a subset of destination executions.
 //! It does not establish completeness or authorize resumed trading.
+
+pub mod cumulative;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -35,10 +37,8 @@ impl Error for ReconcileError {}
 
 /// Normalized execution plus its original selected source fields.
 ///
-/// The commission remains unvalidated source text. It is not posted
-/// to balances or included in the core Fill.
-///
-/// Source evidence must be preserved by a future journal integration.
+/// Commission remains unvalidated source text. It is not posted to
+/// balances or included in the core Fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveredExecution {
     pub fill: Fill,
@@ -48,11 +48,16 @@ pub struct RecoveredExecution {
 #[derive(Debug)]
 pub struct ExecutionPlan {
     order: NewOrder,
+    venue_order_id: String,
     executions: Vec<RecoveredExecution>,
     duplicate_reports: usize,
 }
 
 impl ExecutionPlan {
+    pub fn venue_order_id(&self) -> &str {
+        &self.venue_order_id
+    }
+
     pub fn executions(&self) -> &[RecoveredExecution] {
         &self.executions
     }
@@ -61,10 +66,7 @@ impl ExecutionPlan {
         self.duplicate_reports
     }
 
-    /// Applies executions to a clone of the supplied tracked order.
-    ///
-    /// Errors leave the original unchanged. Existing execution IDs
-    /// are checked by the core lifecycle's deduplication rules.
+    /// Applies executions to a clone of the tracked order.
     ///
     /// No acknowledgment or terminal-state event is invented here.
     pub fn preview(&self, tracked: &TrackedOrder) -> Result<TrackedOrder, ReconcileError> {
@@ -86,14 +88,9 @@ impl ExecutionPlan {
 
 /// Builds a deterministic execution plan for one destination order.
 ///
-/// All supplied records must belong to that order. Unrelated records
-/// are rejected rather than silently ignored.
+/// All supplied records must belong to that order.
 ///
-/// Source entry IDs become core execution IDs. Unsupported identifier
-/// representations fail explicitly.
-///
-/// Only positive, base-sized executions are supported. Quote-sized
-/// fills require a separate normalization policy.
+/// Only positive, base-sized executions are supported.
 pub fn build_execution_plan(
     spec: &InstrumentSpec,
     order: &NewOrder,
@@ -155,11 +152,8 @@ pub fn build_execution_plan(
     let mut executions = Vec::with_capacity(unique.len());
     let mut total_lots = 0_u64;
 
-    // BTreeMap provides deterministic entry-ID order. This is not
-    // claimed to be destination execution-time order.
     for source in unique.into_values() {
         let lots = exact_count(&source.size, spec.quantity_increment())?;
-
         let ticks = exact_count(&source.price, spec.price_increment())?;
 
         let quantity = Quantity::new(lots).map_err(|error| failure(error.to_string()))?;
@@ -200,22 +194,19 @@ pub fn build_execution_plan(
 
     Ok(ExecutionPlan {
         order: order.clone(),
+        venue_order_id: venue_order_id.to_owned(),
         executions,
         duplicate_reports,
     })
 }
 
-/// Converts a positive decimal value into an exact increment count.
-///
-/// No rounding or floating-point operations occur.
+/// Converts a positive decimal into an exact increment count.
 fn exact_count(value: &str, increment: DecimalIncrement) -> Result<u64, ReconcileError> {
     let value =
         parse_increment(value).map_err(|_| failure("unsupported positive execution decimal"))?;
 
     let scale = value.scale().max(increment.scale());
 
-    // Each coefficient is u64 and each scaling factor is at most 10^18.
-    // Their products fit in u128.
     let numerator = u128::from(value.atoms()) * 10_u128.pow(scale - value.scale());
 
     let denominator = u128::from(increment.atoms()) * 10_u128.pow(scale - increment.scale());
