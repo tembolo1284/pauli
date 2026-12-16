@@ -1,13 +1,10 @@
 //! Coordinates validation, journal synchronization and state publication.
 //!
-//! A proposed change is applied to a private candidate manager first.
-//! Only after the journal append succeeds does that candidate become
-//! visible state.
+//! Existing journals are locked and replayed before commits are accepted.
+//! Proposed changes are validated against a private candidate manager.
+//! Candidate state becomes visible only after journal synchronization.
 //!
-//! This first implementation clones retained state for each commit.
-//! It prioritizes clear commit semantics over throughput.
-//!
-//! No network operations or external order submissions occur here.
+//! No external order submissions occur here.
 
 use std::error::Error;
 use std::fmt;
@@ -17,13 +14,14 @@ use std::path::Path;
 use crate::journal::{JournalError, JournalWriter};
 use crate::lifecycle::{ApplyOutcome, OrderEvent, TrackedOrder};
 use crate::manager::{ManagerError, OrderManager};
-use crate::replay::{RecordAction, ReplayRecord};
+use crate::replay::{RecordAction, ReplayError, ReplayRecord, replay};
 use crate::{ClientOrderId, NewOrder};
 
 #[derive(Debug)]
 pub enum CoordinatorError {
     Manager(ManagerError),
     Journal(JournalError),
+    Replay(ReplayError),
     SequenceOverflow,
 }
 
@@ -32,6 +30,7 @@ impl fmt::Display for CoordinatorError {
         match self {
             Self::Manager(error) => error.fmt(f),
             Self::Journal(error) => error.fmt(f),
+            Self::Replay(error) => error.fmt(f),
             Self::SequenceOverflow => {
                 write!(f, "coordinator sequence overflow")
             }
@@ -44,6 +43,7 @@ impl Error for CoordinatorError {
         match self {
             Self::Manager(error) => Some(error),
             Self::Journal(error) => Some(error),
+            Self::Replay(error) => Some(error),
             Self::SequenceOverflow => None,
         }
     }
@@ -61,14 +61,16 @@ impl From<JournalError> for CoordinatorError {
     }
 }
 
-/// Single owner of committed order state and its journal.
+impl From<ReplayError> for CoordinatorError {
+    fn from(error: ReplayError) -> Self {
+        Self::Replay(error)
+    }
+}
+
+/// Owns committed order state and an exclusively locked journal.
 ///
-/// Only new journals are supported. Existing-file recovery and append
-/// require a separate locked opening procedure that is not implemented.
-///
-/// A poisoned journal blocks subsequent commits. In-memory state then
-/// reflects the last append whose synchronization returned success,
-/// while the final on-disk outcome may be uncertain.
+/// Reopening reconstructs local state only. Destination reconciliation
+/// is still required before external trading can resume.
 #[derive(Debug)]
 pub struct Coordinator {
     manager: OrderManager,
@@ -84,6 +86,22 @@ impl Coordinator {
             manager: OrderManager::new(capacity),
             journal: JournalWriter::create(path)?,
         })
+    }
+
+    /// Retains the exclusive journal lock throughout replay.
+    ///
+    /// A framing, sequence, lifecycle or capacity error rejects opening.
+    /// The journal is not repaired or truncated.
+    pub fn open_existing(
+        path: impl AsRef<Path>,
+        capacity: NonZeroUsize,
+        max_records: usize,
+    ) -> Result<Self, CoordinatorError> {
+        let (journal, records) = JournalWriter::open_existing(path, max_records)?;
+
+        let manager = replay(capacity, &records)?;
+
+        Ok(Self { manager, journal })
     }
 
     pub fn last_sequence(&self) -> u64 {
@@ -111,10 +129,7 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Journals valid repeated events as well as state-changing events.
-    ///
-    /// This preserves repeated destination deliveries in the history.
-    /// Execution deduplication remains a lifecycle responsibility.
+    /// Valid repeated destination events are retained in the journal.
     pub fn apply(
         &mut self,
         id: &ClientOrderId,
@@ -151,7 +166,6 @@ impl Coordinator {
 
         let record = ReplayRecord::new(sequence, action);
 
-        // Do not publish candidate state until synchronization succeeds.
         self.journal.append(&record)?;
         self.manager = candidate;
 

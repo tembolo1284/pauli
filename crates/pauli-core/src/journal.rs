@@ -1,21 +1,20 @@
-//! Append-only disk journal.
+//! Append-only disk journal with cooperative file locking.
 //!
-//! Each frame contains:
-//! - A four-byte big-endian payload length.
-//! - A four-byte big-endian CRC32 of the payload.
-//! - One canonical codec record.
+//! Writers hold an exclusive lock for their lifetime.
+//! Readers acquire a shared lock while scanning.
 //!
-//! Writers only create new files. Existing files are never overwritten
-//! or reopened for append.
+//! Existing journals must pass complete structural validation before
+//! they can be reopened for append.
 //!
-//! Recovery requires a quiescent file. It rejects incomplete frames
-//! rather than silently discarding them.
+//! Incomplete or corrupt records are rejected without repair.
 
 use std::error::Error;
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
+
+use fs2::FileExt;
 
 use crate::codec::{MAX_RECORD_BYTES, decode, encode};
 use crate::replay::ReplayRecord;
@@ -25,6 +24,7 @@ const MAGIC: &[u8; 8] = b"PAULIJ1\n";
 #[derive(Debug)]
 pub enum JournalError {
     Io(io::Error),
+    LockUnavailable(io::Error),
     Invalid(String),
     WriterPoisoned,
 }
@@ -33,6 +33,9 @@ impl fmt::Display for JournalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(f, "journal I/O error: {error}"),
+            Self::LockUnavailable(error) => {
+                write!(f, "journal lock unavailable: {error}")
+            }
             Self::Invalid(message) => {
                 write!(f, "invalid journal: {message}")
             }
@@ -46,7 +49,7 @@ impl fmt::Display for JournalError {
 impl Error for JournalError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Io(error) | Self::LockUnavailable(error) => Some(error),
             _ => None,
         }
     }
@@ -58,11 +61,12 @@ impl From<io::Error> for JournalError {
     }
 }
 
-/// Single-owner writer for a newly created journal.
+/// Single owner of a locked journal file.
+///
+/// Closing the file releases its lock.
 ///
 /// Successful append means write_all and sync_all both succeeded.
-/// An error during either operation poisons the writer because the
-/// on-disk outcome may be ambiguous.
+/// An I/O error during append poisons the writer.
 #[derive(Debug)]
 pub struct JournalWriter {
     file: File,
@@ -74,13 +78,21 @@ impl JournalWriter {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, JournalError> {
         let path = path.as_ref();
 
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create_new(true);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+
+        let mut file = options.open(path)?;
+
+        FileExt::try_lock_exclusive(&file).map_err(JournalError::LockUnavailable)?;
 
         file.write_all(MAGIC)?;
         file.sync_all()?;
-
-        // On Unix, persist the new directory entry as well.
-        // Initialization failure leaves the file in place for inspection.
         sync_parent(path)?;
 
         Ok(Self {
@@ -88,6 +100,39 @@ impl JournalWriter {
             last_sequence: 0,
             poisoned: false,
         })
+    }
+
+    /// Locks, scans and re-synchronizes an existing journal.
+    ///
+    /// Returns its validated records while retaining the exclusive
+    /// lock in the writer.
+    ///
+    /// This validates framing and sequencing. Lifecycle validation
+    /// belongs to the coordinator.
+    pub fn open_existing(
+        path: impl AsRef<Path>,
+        max_records: usize,
+    ) -> Result<(Self, Vec<ReplayRecord>), JournalError> {
+        let mut file = OpenOptions::new().read(true).append(true).open(path)?;
+
+        FileExt::try_lock_exclusive(&file).map_err(JournalError::LockUnavailable)?;
+
+        let records = scan_records(&mut file, max_records)?;
+
+        let last_sequence = records.last().map_or(0, ReplayRecord::sequence);
+
+        // A complete frame may exist after an earlier ambiguous sync
+        // outcome. Re-synchronize before accepting further appends.
+        file.sync_all()?;
+
+        Ok((
+            Self {
+                file,
+                last_sequence,
+                poisoned: false,
+            },
+            records,
+        ))
     }
 
     pub fn last_sequence(&self) -> u64 {
@@ -139,19 +184,22 @@ impl JournalWriter {
     }
 }
 
-/// Reads a closed or otherwise quiescent journal.
+/// Acquires a shared lock and reads a complete journal.
 ///
-/// max_records bounds retained recovery records. Individual payloads
-/// are additionally bounded by MAX_RECORD_BYTES.
-///
-/// Structural recovery does not validate order lifecycle transitions.
-/// Pass the result to replay for semantic validation.
+/// Returns immediately with a lock error if an exclusive writer holds
+/// the file. It never reads through an active cooperative writer.
 pub fn read_records(
     path: impl AsRef<Path>,
     max_records: usize,
 ) -> Result<Vec<ReplayRecord>, JournalError> {
     let mut file = File::open(path)?;
 
+    FileExt::try_lock_shared(&file).map_err(JournalError::LockUnavailable)?;
+
+    scan_records(&mut file, max_records)
+}
+
+fn scan_records(file: &mut File, max_records: usize) -> Result<Vec<ReplayRecord>, JournalError> {
     let mut magic = [0_u8; MAGIC.len()];
     file.read_exact(&mut magic)?;
 
@@ -165,7 +213,6 @@ pub fn read_records(
     loop {
         let mut header = [0_u8; 8];
 
-        // A clean EOF is valid only between complete frames.
         loop {
             match file.read(&mut header[..1]) {
                 Ok(0) => return Ok(records),
@@ -226,7 +273,6 @@ pub fn read_records(
     }
 }
 
-// CRC-32/ISO-HDLC: reflected polynomial, initial and final XOR.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
 
@@ -257,8 +303,6 @@ fn sync_parent(path: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn sync_parent(_path: &Path) -> io::Result<()> {
-    // Directory-entry synchronization is platform-specific.
-    // This implementation only provides it on Unix.
     Ok(())
 }
 
