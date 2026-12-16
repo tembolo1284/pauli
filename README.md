@@ -1,120 +1,310 @@
 # Pauli
 
-A Rust execution gateway that routes orders to brokers and exchanges,
-tracks their lifecycle, and reconciles fills and positions across
-disconnects and restarts.
+A Rust execution gateway for durable order submission, lifecycle
+management, execution reconciliation and restart recovery.
+
+Pauli's first external execution destination is Coinbase Advanced Trade.
 
 ## Purpose
 
 Pauli connects approved trading intentions to execution destinations.
 
-Its responsibilities will include:
+Its responsibilities include:
 
-- Validating execution requests.
-- Assigning and persisting stable client order identifiers.
-- Tracking submissions, acknowledgments, cancellations and executions.
-- Recovering order state after process or network failures.
-- Reconciling local state with broker orders, executions and positions.
-- Publishing execution events for downstream consumers.
+- Validating execution requests and destination constraints.
+- Maintaining stable client and venue order identifiers.
+- Persisting execution intent before external side effects.
+- Coordinating order submission and cancellation.
+- Observing order status and cumulative executions.
+- Normalizing and deduplicating individual fills.
+- Reconciling venue evidence against local execution records.
+- Recovering durable execution state after failures.
 
-Strategy decisions belong to Dirac. Portfolio and pre-trade risk
-decisions belong to riskrt. Pauli will enforce execution constraints
-and require an explicit integration contract for risk approval.
+Strategy selection belongs to Dirac. Valuation and hedge calculations
+belong to ferrumquant. Portfolio and pre-trade risk decisions belong
+to riskrt.
 
-## Current implementation
+Pauli owns the execution lifecycle and destination coordination.
 
-This initial version contains pauli-core:
+## Development status
 
-- Validated client order identifiers.
-- Validated instrument identifiers.
-- Positive integer quantities.
-- Positive integer limit prices.
-- Typed market and limit orders.
-- Typed time-in-force instructions.
+Pauli currently supports a supervised, single-order spot execution
+workflow for Coinbase.
 
-There are currently no network connections, broker credentials,
-persistent records or live order submissions.
+Implemented capabilities:
 
-## Architecture direction
+- Validated fixed-point order quantities and prices.
+- Order lifecycle and execution deduplication.
+- Durable journals with exclusive writer ownership.
+- Restart recovery and checkpoint integrity verification.
+- Coinbase Ed25519 authentication.
+- Public product metadata and top-of-book observations.
+- Authenticated accounts, order history and fill history.
+- Client-order-ID search and uncertain-submission reconciliation
+  primitives.
+- Execution normalization and cumulative fill checks.
+- Local preflight and Coinbase order previews.
+- Digest-bound, expiring operator approval.
+- Portfolio locking and durable one-send submission claims.
+- Feature-gated live order submission.
+- Historical monitoring of accepted orders.
+- Supervised single-order cancellation.
+- Durable venue evidence collection.
+- Terminal execution reconciliation and checkpoint verification.
 
-| Component | Responsibility |
+The live submission, cancellation and terminal reconciliation paths
+have not yet been exercised through a complete real-order lifecycle.
+
+Operator approval is currently supervised local authorization.
+Authenticated riskrt integration is not yet implemented.
+
+## Workspace
+
+| Crate | Responsibility |
 | --- | --- |
-| pauli-core | Destination-independent execution types and rules |
-| Order manager | Order lifecycle and command coordination |
-| Journal | Durable commands, events and recovery |
-| Adapters | Destination-specific protocols and reconciliation |
-| Service | Configuration, health, shutdown and operator controls |
-
-Additional components will be added as their behavior is implemented.
+| pauli-core | Execution types, lifecycle, journals and replay |
+| pauli-coinbase | Coinbase protocols, authentication and venue observations |
+| pauli-reconcile | Fill normalization and execution reconciliation |
+| pauli-recovery | Durable recovery checkpoints and integrity verification |
+| pauli-intent | Trading intentions, exact decimals, preflight and previews |
+| pauli-submit | Approval, submission, monitoring, cancellation and settlement evidence |
 
 ## Ecosystem
 
-| Project | Relationship |
+| Project | Responsibility |
 | --- | --- |
-| Dirac | Produces trading intentions |
-| riskrt | Performs portfolio and pre-trade risk checks |
-| Planck | Provides a controlled execution destination for testing |
-| Maxwell | Supplies market data through the wider trading system |
-| ferrumlog | Receives execution audit events |
-| ferrumdesk | Displays orders, fills, positions and gateway health |
-| Faraday | Deploys and operates the services |
+| Dirac | Strategy analysis and trade proposals |
+| ferrumquant | Valuation, sensitivities and hedge calculations |
+| cuPricer | GPU-accelerated quantitative analytics |
+| riskrt | Portfolio risk, exposure limits and execution authorization |
+| Pauli | External execution and recovery |
+| Planck | Controlled matching destination for integration testing |
+| Maxwell | Market data ingestion and publication |
+| ferrumdesk | Execution accounting, positions and operator visibility |
+| ferrumlog | Centralized audit and application logging |
+| Faraday | Infrastructure, deployment and integration testing |
+
+These relationships describe the intended integrated ecosystem.
+Not all service-to-service interfaces have been implemented.
+
+## Execution lifecycle
+
+```mermaid
+flowchart TD
+    D["Dirac trade proposal"] --> R["Risk approval"]
+    Q["ferrumquant analytics"] --> D
+    Q --> R
+
+    R --> P["Pauli execution preparation"]
+    P --> V["Local preflight and venue preview"]
+    V --> A["Supervised operator approval"]
+    A --> C["Durable submission claim"]
+    C --> S["Single submission attempt"]
+
+    S --> E["Accepted"]
+    S --> U["Uncertain"]
+    S --> N["Declined"]
+
+    U --> H["Reconciliation by client order ID"]
+    E --> M["Historical order monitoring"]
+    H --> M
+    M --> X["Supervised cancellation when required"]
+    X --> M
+
+    M --> F["Collect individual fill evidence"]
+    F --> T["Terminal reconciliation"]
+    T --> K["Verified recovery checkpoint"]
+
+    K -. "Future accounting integration" .-> B["ferrumdesk"]
+    K -. "Future completion authorization" .-> R
+```
+
+The recovery checkpoint does not currently release the conservative
+next-order gate.
+
+## Execution safety
+
+Pauli must preserve the following invariants:
+
+- Persist intent before attempting an external side effect.
+- Never automatically resubmit an uncertain order.
+- Never regenerate a client order ID merely because a request timed out.
+- Bind approvals to the exact payload and enforce their expiry.
+- Revalidate destination conditions before submission.
+- Treat acceptance separately from execution.
+- Treat cancellation acknowledgment separately from cancellation.
+- Account for fills that race with cancellation.
+- Preserve observed outcomes even when persistence fails.
+- Retain original submission and cancellation evidence.
+- Fail closed when identity or execution evidence is inconsistent.
+
+A terminal order may still require execution and fee reconciliation.
+
+A cancelled order may have a nonzero executed quantity.
 
 ## Numeric conventions
 
-Quantities use positive integer lots.
+Quantities are represented as integer lots.
 
-Prices use positive integer ticks.
+Prices are represented as integer ticks.
 
-An instrument definition must supply the lot size, tick size,
-currency and destination mapping before submission is possible.
-The core order types do not infer these values from a symbol.
+Instrument metadata supplies the exact quantity and price increments.
 
-For example, a price of 125 ticks means 1.25 only if the instrument's
-tick size is 0.01.
+For example, an instrument with a price increment of 0.01 USD
+represents a price of 100.25 USD as 10,025 ticks.
 
-Floating-point values must not be used as order identifiers,
-quantities or wire prices.
+Decimal wire values must be converted using exact arithmetic.
 
-The initial price model supports positive prices only. Supporting
-instruments that permit zero or negative prices requires an explicit
-extension before those instruments can be enabled.
+Floating-point values must not be used to represent execution
+quantities, wire prices or order identifiers.
 
-## Identifiers
+The initial execution scope uses positive prices and base-sized
+spot limit orders.
 
-An instrument identifier is an internal canonical key. It is not
-automatically a broker symbol or exchange contract identifier.
+## Build requirements
 
-A client order identifier identifies one logical order. It must be
-persisted before external submission and must not be regenerated
-merely because a request times out.
+- Rust 1.85 or newer.
+- Cargo.
+- A filesystem supporting the journal's ownership and durability
+  requirements.
 
-A stable identifier alone does not guarantee duplicate prevention.
-Each adapter must implement recovery according to its destination's
-identifier and reconciliation semantics.
+The workspace uses Rust edition 2024.
 
-## Build
+Commit Cargo.lock to preserve reproducible dependency resolution.
 
-Use Rust 1.85 or newer.
-
-From the repository root:
+## Build and validation
 
 ```bash
-cargo fmt --all --check
-cargo check --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cargo check --workspace --all-targets --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-Commit the generated Cargo.lock.
+Validate the optional live-trading feature:
 
-## Implementation sequence
+```bash
+cargo check -p pauli-submit \
+    --all-targets \
+    --features live-trading \
+    --locked
 
-1. Core order types and validation.
-2. Order lifecycle and transition rules.
-3. Durable journal and restart recovery.
-4. Simulated adapter and failure scenarios.
-5. Planck adapter.
-6. Broker paper-trading adapter.
-7. Restricted live deployment after operational validation.
+cargo test -p pauli-submit \
+    --features live-trading \
+    --locked
 
-No live adapter will be enabled by default.
+cargo clippy -p pauli-submit \
+    --all-targets \
+    --features live-trading \
+    --locked \
+    -- -D warnings
+```
+
+These validation commands do not submit or cancel actual orders.
+
+## Offline demonstrations
+
+Create a temporary parent directory:
+
+```bash
+RUN_DIR=$(mktemp -d)
+```
+
+Demonstrate the core execution lifecycle:
+
+```bash
+cargo run -p pauli-core --example crypto_lifecycle
+```
+
+Demonstrate coordinated journal recovery:
+
+```bash
+cargo run -p pauli-core --example coordinated_recovery -- \
+    "$RUN_DIR/coordinated.journal"
+```
+
+Demonstrate durable reconciliation:
+
+```bash
+cargo run -p pauli-recovery --example durable_reconciliation -- \
+    "$RUN_DIR/recovery"
+```
+
+Demonstrate supervised submission using fictional venue responses:
+
+```bash
+cargo run -p pauli-submit --example supervised_transport -- \
+    "$RUN_DIR/submission"
+```
+
+These examples use local state or simulated execution.
+They do not transmit Coinbase orders.
+
+## Coinbase connectivity
+
+Coinbase credentials are stored in a local dotenv file, typically
+.env_dev.
+
+Use separate View-only and View-and-Trade API keys.
+
+Neither credential should have Transfer permission.
+
+Do not commit credentials, include them in source archives or print
+them in diagnostic output.
+
+Rotate any credentials that were previously exposed.
+
+The live-trading feature must be explicitly enabled for authenticated
+order submission and cancellation adapters.
+
+Enabling the feature alone does not authorize or transmit an order.
+
+See the supervised execution guide for operational procedures.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Execution model](docs/execution-model.md)
+- [Journal format](docs/journal-format.md)
+- [Disk journal](docs/disk-journal.md)
+- [Journal restart](docs/journal-restart.md)
+- [Coinbase history](docs/coinbase-history.md)
+- [Execution preflight](docs/preflight.md)
+- [Order preview](docs/order-preview.md)
+- [Cumulative reconciliation](docs/cumulative-reconciliation.md)
+- [Recovery checkpoints](docs/recovery-checkpoints.md)
+- [Supervised execution](docs/supervised-execution.md)
+
+The supervised execution guide is the primary operational reference
+for the Coinbase execution workflow.
+
+## Roadmap
+
+### Completed foundations
+
+- Execution types and lifecycle.
+- Durable journaling.
+- Coinbase authentication and market observations.
+- Execution normalization and recovery.
+- Supervised submission.
+- Historical monitoring and supervised cancellation.
+- Terminal reconciliation and checkpoint recovery.
+
+### Next milestones
+
+- Preserve historical instrument metadata in approved plans.
+- Durable execution completion records.
+- Recovery-aware portfolio admission.
+- Controlled sequential order execution.
+- Complete uncertain-submission recovery workflow.
+- Background monitoring and reconciliation supervision.
+- Authenticated riskrt integration.
+- Execution accounting integration with ferrumdesk.
+- Dirac proposal consumption.
+- Multi-leg execution coordination.
+- Temporary exposure limits and hedge completion.
+- Crypto derivative execution adapters.
+- Operational deployment through Faraday.
+
+The first live pilot remains restricted to a separately authorized
+single spot order.
