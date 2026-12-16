@@ -1,7 +1,8 @@
 //! Immutable preview evidence.
 //!
 //! Files bind selected preview fields, a market observation and the
-//! prepared order payload to an intent fingerprint.
+//! prepared order payload and historical instrument units to an intent
+//! fingerprint.
 //!
 //! Checksums detect changes but do not authenticate the evidence author.
 //! These files are audit artifacts, not submission authorization.
@@ -82,7 +83,17 @@ pub fn save_preview_evidence(
         return Err(failure("prepared payload differs from evidence intent"));
     }
 
+    let instrument = intent.instrument();
     let record = json!({
+        "instrument": {
+            "instrument_id": instrument.id().as_str(),
+            "product_id": instrument.destination_symbol(),
+            "base_increment": instrument.quantity_increment().format_count(1),
+            "price_increment": instrument.price_increment().format_count(1),
+            "minimum_lots": instrument.minimum_quantity().lots(),
+            "quantity_lots": intent.order().quantity().lots(),
+            "price_ticks": price.ticks()
+        },
         "intent_fingerprint": intent.fingerprint().to_string(),
         "proposal_id": intent.identity().proposal_id().as_str(),
         "leg_id": intent.identity().leg_id().as_str(),

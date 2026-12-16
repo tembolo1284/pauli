@@ -11,6 +11,7 @@ use std::path::Path;
 
 use pauli_coinbase::authenticated::{OrderPreview, PreviewRequest};
 use pauli_coinbase::book::TopOfBook;
+use pauli_coinbase::parse_increment;
 use pauli_core::ClientOrderId;
 use pauli_intent::decimal::ExactDecimal;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,56 @@ use crate::{SubmitError, failure, hash_value, read_json};
 pub enum PlanMode {
     OfflineOnly,
     SupervisedLive,
+}
+
+/// Exact execution units retained at preview time. These are historical
+/// metadata, not a substitute for a fresh venue product observation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoricalInstrument {
+    pub instrument_id: String,
+    pub product_id: String,
+    pub base_increment: String,
+    pub price_increment: String,
+    pub minimum_lots: u64,
+    pub quantity_lots: u64,
+    pub price_ticks: u64,
+}
+
+impl HistoricalInstrument {
+    fn validate(&self, payload: &Value) -> Result<(), SubmitError> {
+        let product = payload["product_id"]
+            .as_str()
+            .ok_or_else(|| failure("missing historical product"))?;
+
+        if self.product_id != product
+            || self.instrument_id != format!("CRYPTO:SPOT:{}", product.replace('-', ":"))
+            || self.minimum_lots == 0
+            || self.quantity_lots < self.minimum_lots
+            || self.price_ticks == 0
+        {
+            return Err(failure("historical instrument identity or counts mismatch"));
+        }
+
+        let base = parse_increment(&self.base_increment).map_err(decimal_error)?;
+        let price = parse_increment(&self.price_increment).map_err(decimal_error)?;
+        let limit = &payload["order_configuration"]["limit_limit_gtc"];
+
+        let expected_quantity =
+            ExactDecimal::parse(&base.format_count(self.quantity_lots)).map_err(decimal_error)?;
+        let expected_price =
+            ExactDecimal::parse(&price.format_count(self.price_ticks)).map_err(decimal_error)?;
+
+        if expected_quantity != decimal_field(limit, "base_size")?
+            || expected_price != decimal_field(limit, "limit_price")?
+        {
+            return Err(failure(
+                "historical instrument units do not reproduce order payload",
+            ));
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +122,8 @@ impl PlanDraft {
         }
 
         let recorded_at_ms = validate_evidence(&record, now_ms, max_evidence_age_ms)?;
+        read_instrument(&record)?
+            .ok_or_else(|| failure("new plans require historical instrument metadata"))?;
 
         let evidence_deadline = recorded_at_ms
             .checked_add(max_evidence_age_ms)
@@ -86,7 +139,7 @@ impl PlanDraft {
         }
 
         let mut plan = Self {
-            version: 1,
+            version: 2,
             mode,
             evidence_record: record,
             evidence_sha256,
@@ -101,7 +154,10 @@ impl PlanDraft {
     }
 
     pub fn validate(&self, now_ms: u64) -> Result<(), SubmitError> {
-        if self.version != 1 || self.max_evidence_age_ms == 0 || self.max_evidence_age_ms > 60_000 {
+        if !matches!(self.version, 1 | 2)
+            || self.max_evidence_age_ms == 0
+            || self.max_evidence_age_ms > 60_000
+        {
             return Err(failure("unsupported plan configuration"));
         }
 
@@ -118,6 +174,12 @@ impl PlanDraft {
             self.created_at_ms,
             self.max_evidence_age_ms,
         )?;
+
+        if self.historical_instrument()?.is_none() && self.version == 2 {
+            return Err(failure(
+                "version 2 plan lacks historical instrument metadata",
+            ));
+        }
 
         let max_expiry = self
             .created_at_ms
@@ -138,6 +200,12 @@ impl PlanDraft {
         }
 
         Ok(())
+    }
+
+    /// Version 1 plans may lack explicit units. They remain inspectable
+    /// at their original approval/claim timestamps.
+    pub fn historical_instrument(&self) -> Result<Option<HistoricalInstrument>, SubmitError> {
+        read_instrument(&self.evidence_record)
     }
 
     pub fn mode(&self) -> PlanMode {
@@ -190,6 +258,16 @@ impl PlanDraft {
             "max_evidence_age_ms": self.max_evidence_age_ms
         })
     }
+}
+
+fn read_instrument(record: &Value) -> Result<Option<HistoricalInstrument>, SubmitError> {
+    let Some(value) = record.get("instrument") else {
+        return Ok(None);
+    };
+    let instrument: HistoricalInstrument = serde_json::from_value(value.clone())
+        .map_err(|_| failure("invalid historical instrument schema"))?;
+    instrument.validate(&record["order_payload"])?;
+    Ok(Some(instrument))
 }
 
 fn validate_evidence(record: &Value, now_ms: u64, max_age_ms: u64) -> Result<u64, SubmitError> {
@@ -334,4 +412,74 @@ fn decimal_field(value: &Value, name: &str) -> Result<ExactDecimal, SubmitError>
 
 fn decimal_error(error: impl std::fmt::Display) -> SubmitError {
     failure(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../fixtures/preview-record.json")).unwrap()
+    }
+
+    #[test]
+    fn historical_units_reproduce_wire_payload() {
+        let instrument = read_instrument(&fixture()).unwrap().unwrap();
+        assert_eq!(instrument.quantity_lots, 2_000_000);
+        assert_eq!(instrument.price_ticks, 9_999);
+    }
+
+    #[test]
+    fn invalid_historical_metadata_fails_closed() {
+        for (field, value) in [
+            ("base_increment", json!("0.00000002")),
+            ("price_increment", json!("0.02")),
+            ("minimum_lots", json!(2_000_001)),
+            ("quantity_lots", json!(0)),
+            ("price_ticks", json!(0)),
+            ("instrument_id", json!("CRYPTO:SPOT:ETH:USD")),
+            ("product_id", json!("ETH-USD")),
+        ] {
+            let mut record = fixture();
+            record["instrument"][field] = value;
+            assert!(read_instrument(&record).is_err(), "{field}");
+        }
+    }
+
+    fn historical_plan(version: u32, record: Value) -> PlanDraft {
+        let mut plan = PlanDraft {
+            version,
+            mode: PlanMode::OfflineOnly,
+            evidence_sha256: hash_value(&record).unwrap(),
+            evidence_record: record,
+            created_at_ms: 2_000,
+            expires_at_ms: 7_000,
+            max_evidence_age_ms: 10_000,
+            digest: String::new(),
+        };
+        plan.digest = hash_value(&plan.unsigned()).unwrap();
+        plan
+    }
+
+    #[test]
+    fn legacy_plan_is_inspectable_but_new_version_requires_units() {
+        let mut record = fixture();
+        record.as_object_mut().unwrap().remove("instrument");
+        let legacy = historical_plan(1, record.clone());
+        assert!(legacy.validate(2_200).is_ok());
+        assert!(legacy.historical_instrument().unwrap().is_none());
+        assert!(historical_plan(2, record).validate(2_200).is_err());
+    }
+
+    #[test]
+    fn digest_detects_metadata_replacement() {
+        let mut plan = historical_plan(2, fixture());
+        assert!(plan.validate(2_200).is_ok());
+        // Equivalent wire amount using different lot units. Even when
+        // internally consistent, this is not the original approval.
+        plan.evidence_record["instrument"]["base_increment"] = json!("0.00000002");
+        plan.evidence_record["instrument"]["quantity_lots"] = json!(1_000_000);
+        assert!(plan.historical_instrument().is_ok());
+        assert!(plan.validate(2_200).is_err());
+    }
 }

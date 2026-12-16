@@ -1,7 +1,7 @@
 //! Final checks against supplied recent destination observations.
 //!
-//! The future live adapter must authenticate collection, verify fee
-//! assumptions and serialize account-level execution/reservations.
+//! The live adapter authenticates collection and coordinates cooperative
+//! portfolio ownership. Historical units must still match the product.
 //!
 //! These checks do not reserve balances.
 
@@ -9,10 +9,11 @@ use std::cmp::Ordering;
 
 use pauli_coinbase::book::TopOfBook;
 use pauli_coinbase::parse_increment;
-use pauli_intent::context::PreflightContext;
+use pauli_intent::context::{PreflightContext, ProductRules};
 use pauli_intent::decimal::ExactDecimal;
 
 use crate::approval::ApprovedPlan;
+use crate::plan::HistoricalInstrument;
 use crate::transport::TransportMode;
 use crate::{SubmitError, failure};
 
@@ -112,6 +113,16 @@ impl FinalValidator for SnapshotValidator {
             return Err(failure("final product identity mismatch"));
         }
 
+        match plan.historical_instrument()? {
+            Some(instrument) => check_historical_units(&instrument, product)?,
+            None if mode == TransportMode::Live => {
+                return Err(failure(
+                    "live execution requires historical instrument metadata",
+                ));
+            }
+            None => {}
+        }
+
         if product.status != "online"
             || product.is_disabled
             || product.trading_disabled
@@ -203,6 +214,35 @@ impl FinalValidator for SnapshotValidator {
     }
 }
 
+fn check_historical_units(
+    instrument: &HistoricalInstrument,
+    product: &ProductRules,
+) -> Result<(), SubmitError> {
+    if instrument.product_id != product.product_id
+        || decimal(&instrument.base_increment)? != decimal(&product.base_increment)?
+        || decimal(&instrument.price_increment)? != decimal(&product.price_increment)?
+    {
+        return Err(failure(
+            "current product increments differ from approved historical units",
+        ));
+    }
+
+    // Match Coinbase's projection of the current base minimum into lots:
+    // round the minimum upward, not the approved order quantity.
+    let minimum = parse_increment(&product.base_min_size).map_err(convert)?;
+    let lot = parse_increment(&product.base_increment).map_err(convert)?;
+    let scale = minimum.scale().max(lot.scale());
+    let n = u128::from(minimum.atoms()) * 10_u128.pow(scale - minimum.scale());
+    let d = u128::from(lot.atoms()) * 10_u128.pow(scale - lot.scale());
+    let lots = n / d + u128::from(n % d != 0);
+    if lots != u128::from(instrument.minimum_lots) {
+        return Err(failure(
+            "current minimum lots differ from approved historical units",
+        ));
+    }
+    Ok(())
+}
+
 fn fresh(observed: u64, now: u64, maximum_age: u64) -> Result<(), SubmitError> {
     let age = now
         .checked_sub(observed)
@@ -255,4 +295,69 @@ fn decimal(value: &str) -> Result<ExactDecimal, SubmitError> {
 
 fn convert(error: impl std::fmt::Display) -> SubmitError {
     failure(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn instrument() -> HistoricalInstrument {
+        serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../fixtures/preview-record.json"
+            ))
+            .unwrap()["instrument"]
+                .clone(),
+        )
+        .unwrap()
+    }
+
+    fn product() -> ProductRules {
+        serde_json::from_value(json!({
+            "product_id": "BTC-USD",
+            "base_currency": "BTC",
+            "quote_currency": "USD",
+            "base_increment": "0.000000010",
+            "price_increment": "0.010",
+            "base_min_size": "0.00000001",
+            "base_max_size": "10",
+            "quote_min_size": "1",
+            "quote_max_size": "1000000",
+            "status": "online",
+            "is_disabled": false,
+            "trading_disabled": false,
+            "cancel_only": false,
+            "limit_only": false,
+            "post_only": false,
+            "view_only": false,
+            "auction_mode": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn equivalent_decimal_units_are_allowed() {
+        assert!(check_historical_units(&instrument(), &product()).is_ok());
+    }
+
+    #[test]
+    fn aligned_but_changed_units_are_rejected() {
+        let mut changed = product();
+        changed.base_increment = "0.00000002".to_owned();
+        assert!(aligned("0.02", &changed.base_increment).is_ok());
+        assert!(check_historical_units(&instrument(), &changed).is_err());
+
+        let mut changed = product();
+        changed.price_increment = "0.001".to_owned();
+        assert!(aligned("99.99", &changed.price_increment).is_ok());
+        assert!(check_historical_units(&instrument(), &changed).is_err());
+    }
+
+    #[test]
+    fn changed_minimum_lots_are_rejected() {
+        let mut changed = product();
+        changed.base_min_size = "0.000000011".to_owned();
+        assert!(check_historical_units(&instrument(), &changed).is_err());
+    }
 }

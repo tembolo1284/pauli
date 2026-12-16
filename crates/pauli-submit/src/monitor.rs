@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::approval::ApprovedPlan;
 use crate::inspection::{AttemptState, inspect_attempt};
-use crate::plan::PlanMode;
+use crate::plan::{HistoricalInstrument, PlanMode};
 use crate::{SubmitError, failure, hash_value, read_json};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +28,10 @@ pub struct AcceptedClaim {
     product_id: String,
     base_size: String,
     limit_price: String,
+    // The plan digest already binds these units. Keep the serialized
+    // target identity unchanged for existing evidence and cancellation files.
+    #[serde(skip)]
+    historical_instrument: Option<HistoricalInstrument>,
 }
 
 impl AcceptedClaim {
@@ -98,6 +102,7 @@ impl AcceptedClaim {
             product_id: plan.product_id().to_owned(),
             base_size: string(limit, "base_size")?.to_owned(),
             limit_price: string(limit, "limit_price")?.to_owned(),
+            historical_instrument: plan.historical_instrument()?,
         })
     }
 
@@ -135,6 +140,10 @@ impl AcceptedClaim {
 
     pub fn limit_price(&self) -> &str {
         &self.limit_price
+    }
+
+    pub fn historical_instrument(&self) -> Option<&HistoricalInstrument> {
+        self.historical_instrument.as_ref()
     }
 
     pub fn confirmation_text(&self) -> String {

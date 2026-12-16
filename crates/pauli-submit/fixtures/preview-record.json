@@ -17,6 +17,15 @@
       }
     }
   },
+  "instrument": {
+    "instrument_id": "CRYPTO:SPOT:BTC:USD",
+    "product_id": "BTC-USD",
+    "base_increment": "0.00000001",
+    "price_increment": "0.01",
+    "minimum_lots": 1,
+    "quantity_lots": 2000000,
+    "price_ticks": 9999
+  },
   "book": {
     "product_id": "BTC-USD",
     "bid_price": "100.00",

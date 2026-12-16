@@ -34,8 +34,9 @@ use crate::evidence::VenueEvidence;
 use crate::monitor::{AcceptedClaim, assess_order};
 use crate::{SubmitError, failure, hash_value, read_json, write_new};
 
-/// Explicit journal units. These must be supplied from trusted instrument
-/// metadata; the original preview record did not retain increments.
+/// Explicit journal units. New claims already retain their approved units.
+/// Supplied values must agree exactly with those units. Legacy claims
+/// require separately trusted historical metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettlementUnits {
@@ -78,25 +79,19 @@ impl Totals {
     fn read(claim: &AcceptedClaim, raw: &Value) -> Result<Self, SubmitError> {
         let observation = assess_order(claim, claim.portfolio_id(), raw)?;
         let order = &raw["order"];
-
         let status = if observation.venue_status == "CANCELED" {
             "CANCELLED".to_owned()
         } else {
             observation.venue_status
         };
-
         let count_text = field(order, "number_of_fills")?;
-
         if count_text.is_empty() || !count_text.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(failure("invalid number_of_fills"));
         }
-
         let count = count_text.parse::<usize>().map_err(convert)?;
-
         if count > 10_000 {
             return Err(failure("venue fill count exceeds supported limit"));
         }
-
         Ok(Self {
             status,
             filled_size: ExactDecimal::parse(&observation.filled_base_size).map_err(convert)?,
@@ -125,31 +120,25 @@ fn prepare(
     units: &SettlementUnits,
 ) -> Result<(SettlementAudit, RecoveryInput), SubmitError> {
     evidence.validate(claim)?;
-
     let before = Totals::read(claim, evidence.before())?;
     let after = Totals::read(claim, evidence.after())?;
     let stable = before == after;
 
-    let base = parse_increment(&units.base_increment).map_err(convert)?;
-    let price = parse_increment(&units.price_increment).map_err(convert)?;
-
+    let (base, price, minimum_lots) = journal_units(claim, units)?;
     let id = InstrumentId::new(format!(
         "CRYPTO:SPOT:{}",
         claim.product_id().replace('-', ":")
     ))
     .map_err(convert)?;
-
     let spec = InstrumentSpec::new(
         id.clone(),
         claim.product_id(),
         base,
         price,
-        Quantity::new(1).map_err(convert)?,
+        Quantity::new(minimum_lots).map_err(convert)?,
     )
     .map_err(convert)?;
-
     let client_id = ClientOrderId::new(claim.client_order_id()).map_err(convert)?;
-
     let order = NewOrder::new(
         client_id.clone(),
         id,
@@ -162,14 +151,12 @@ fn prepare(
     );
 
     let raw_fills = evidence.unique_fills(claim)?;
-
     let fills: Vec<HistoricalFill> = raw_fills
         .iter()
         .cloned()
         .map(serde_json::from_value)
         .collect::<Result<_, _>>()
         .map_err(convert)?;
-
     let mut trade_ids = BTreeSet::new();
     let mut value = 0_u128;
     let mut fees = 0_u128;
@@ -178,16 +165,13 @@ fn prepare(
         if !trade_ids.insert(&fill.trade_id) {
             return Err(failure("ambiguous repeated trade ID across unique entries"));
         }
-
         let gross = ExactDecimal::parse(&fill.price)
             .map_err(convert)?
             .checked_mul(ExactDecimal::parse(&fill.size).map_err(convert)?)
             .map_err(convert)?;
-
         value = value
             .checked_add(amount(&gross.to_string())?)
             .ok_or_else(|| failure("gross value overflow"))?;
-
         fees = fees
             .checked_add(amount(&fill.commission)?)
             .ok_or_else(|| failure("commission sum overflow"))?;
@@ -195,13 +179,10 @@ fn prepare(
 
     let plan =
         build_execution_plan(&spec, &order, claim.venue_order_id(), &fills).map_err(convert)?;
-
     let mut tracked = TrackedOrder::new(order.clone());
-
     tracked
         .apply(OrderEvent::SubmissionStarted)
         .map_err(convert)?;
-
     tracked.apply(OrderEvent::Acknowledged).map_err(convert)?;
 
     let destination = HistoricalOrder {
@@ -212,18 +193,14 @@ fn prepare(
         status: after.status.clone(),
         filled_size: after.filled_size.to_string(),
     };
-
     let cumulative = check_cumulative(&spec, &plan, &tracked, &destination).map_err(convert)?;
-
     let quantity_matches = cumulative.quantity == QuantityAgreement::Equal;
     let status_matches = cumulative.status == StatusAgreement::Consistent;
     let count_matches = after.count == fills.len();
     let value_matches = after.value == value;
     let fees_match = after.fees == fees;
-
     // FAILED is not treated as a rejection of an already accepted order.
     let supported_terminal = matches!(after.status.as_str(), "FILLED" | "CANCELLED" | "EXPIRED");
-
     let terminal_ready = stable
         && after.settled
         && !after.pending_cancel
@@ -259,7 +236,6 @@ fn prepare(
         event(2, &client_id, OrderEvent::SubmissionStarted)?,
         event(3, &client_id, OrderEvent::Acknowledged)?,
     ];
-
     if matches!(after.status.as_str(), "CANCELLED" | "EXPIRED") {
         // Existing lifecycle explicitly permits late fills after cancellation.
         records.push(event(4, &client_id, OrderEvent::CancelConfirmed)?);
@@ -278,7 +254,7 @@ fn prepare(
             quantity_scale: base.scale(),
             price_atoms: price.atoms(),
             price_scale: price.scale(),
-            minimum_lots: 1,
+            minimum_lots,
         },
         baseline_records: records,
         source_fills: raw_fills,
@@ -298,23 +274,17 @@ pub fn publish_terminal(
     if AcceptedClaim::load(claim.path())? != *claim {
         return Err(failure("accepted claim changed"));
     }
-
     let (report, input) = prepare(claim, evidence, units)?;
-
     if !report.terminal_ready {
         return Err(failure("terminal reconciliation is incomplete"));
     }
 
     let directory = directory.as_ref();
-
     fs::create_dir(directory).map_err(convert)?;
-
     evidence.save_new(claim, directory.join("venue-evidence.json"))?;
 
     publish_checkpoint(directory.join("checkpoint"), &input).map_err(convert)?;
-
     verify_checkpoint(directory, &input, &report)?;
-
     write_new(
         &directory.join("TERMINAL.json"),
         &manifest(evidence, units, &report, &input)?,
@@ -326,12 +296,10 @@ pub fn publish_terminal(
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-
         File::open(parent)
             .and_then(|file| file.sync_all())
             .map_err(convert)?;
     }
-
     Ok(report)
 }
 
@@ -344,15 +312,10 @@ pub fn recover_terminal(
     if AcceptedClaim::load(claim.path())? != *claim {
         return Err(failure("accepted claim changed"));
     }
-
     let directory = directory.as_ref();
-
     let saved = read_json(&directory.join("TERMINAL.json"))?;
-
     let units: SettlementUnits = serde_json::from_value(saved["units"].clone()).map_err(convert)?;
-
     let evidence = VenueEvidence::load(claim, directory.join("venue-evidence.json"))?;
-
     let (report, input) = prepare(claim, &evidence, &units)?;
 
     if !report.terminal_ready || saved != manifest(&evidence, &units, &report, &input)? {
@@ -360,9 +323,7 @@ pub fn recover_terminal(
             "terminal record does not match reconstructed evidence",
         ));
     }
-
     verify_checkpoint(directory, &input, &report)?;
-
     Ok(report)
 }
 
@@ -387,15 +348,11 @@ fn verify_checkpoint(
     report: &SettlementAudit,
 ) -> Result<(), SubmitError> {
     let checkpoint = directory.join("checkpoint");
-
     let saved_input = read_json(&checkpoint.join("evidence.json"))?;
-
     if saved_input != serde_json::to_value(input).map_err(convert)? {
         return Err(failure("checkpoint source differs from terminal evidence"));
     }
-
     let recovered = recover_checkpoint(checkpoint).map_err(convert)?;
-
     let expected_status = if report.venue_status == "FILLED" {
         OrderStatus::Filled
     } else {
@@ -408,7 +365,6 @@ fn verify_checkpoint(
     {
         return Err(failure("checkpoint and terminal report disagree"));
     }
-
     Ok(())
 }
 
@@ -423,21 +379,59 @@ fn event(sequence: u64, id: &ClientOrderId, event: OrderEvent) -> Result<String,
     .map_err(convert)
 }
 
+impl SettlementUnits {
+    /// Recover the exact original units without consulting current metadata.
+    pub fn from_claim(claim: &AcceptedClaim) -> Result<Self, SubmitError> {
+        let instrument = claim
+            .historical_instrument()
+            .ok_or_else(|| failure("legacy claim requires trusted historical units"))?;
+        Ok(Self {
+            base_increment: instrument.base_increment.clone(),
+            price_increment: instrument.price_increment.clone(),
+        })
+    }
+}
+
+fn journal_units(
+    claim: &AcceptedClaim,
+    units: &SettlementUnits,
+) -> Result<(DecimalIncrement, DecimalIncrement, u64), SubmitError> {
+    let base = parse_increment(&units.base_increment).map_err(convert)?;
+    let price = parse_increment(&units.price_increment).map_err(convert)?;
+
+    if let Some(instrument) = claim.historical_instrument() {
+        let original_base = parse_increment(&instrument.base_increment).map_err(convert)?;
+        let original_price = parse_increment(&instrument.price_increment).map_err(convert)?;
+
+        if ExactDecimal::from_units(1, base).map_err(convert)?
+            != ExactDecimal::from_units(1, original_base).map_err(convert)?
+            || ExactDecimal::from_units(1, price).map_err(convert)?
+                != ExactDecimal::from_units(1, original_price).map_err(convert)?
+        {
+            return Err(failure(
+                "settlement units differ from approved historical units",
+            ));
+        }
+
+        // Preserve the original representation and minimum lot count,
+        // even if the caller supplied equivalent decimal spellings.
+        return Ok((original_base, original_price, instrument.minimum_lots));
+    }
+
+    // Legacy checkpoint reconstruction retains its original policy.
+    Ok((base, price, 1))
+}
+
 fn count_units(value: &str, increment: DecimalIncrement) -> Result<u64, SubmitError> {
     let value = parse_increment(value).map_err(convert)?;
-
     let scale = value.scale().max(increment.scale());
-
     let n = u128::from(value.atoms()) * 10_u128.pow(scale - value.scale());
-
     let d = u128::from(increment.atoms()) * 10_u128.pow(scale - increment.scale());
-
     if n % d != 0 {
         return Err(failure(
             "approved order is not an exact multiple of journal units",
         ));
     }
-
     u64::try_from(n / d).map_err(convert)
 }
 
@@ -451,17 +445,13 @@ fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str, SubmitError> {
 // floating-point arithmetic. Unsupported precision fails closed.
 fn amount(value: &str) -> Result<u128, SubmitError> {
     let canonical = ExactDecimal::parse(value).map_err(convert)?.to_string();
-
     let (whole, fraction) = canonical.split_once('.').unwrap_or((&canonical, ""));
-
     let whole = whole.parse::<u128>().map_err(convert)?;
-
     let fractional = if fraction.is_empty() {
         0
     } else {
         fraction.parse::<u128>().map_err(convert)? * 10_u128.pow(18 - fraction.len() as u32)
     };
-
     whole
         .checked_mul(10_u128.pow(18))
         .and_then(|n| n.checked_add(fractional))
@@ -470,7 +460,6 @@ fn amount(value: &str) -> Result<u128, SubmitError> {
 
 fn format_amount(atoms: u128) -> String {
     let scale = 10_u128.pow(18);
-
     format!("{}.{:018}", atoms / scale, atoms % scale)
         .trim_end_matches('0')
         .trim_end_matches('.')

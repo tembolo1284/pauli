@@ -6,6 +6,7 @@
 pub mod account_lock;
 pub mod approval;
 pub mod cancel;
+pub mod completion;
 pub mod evidence;
 pub mod execution;
 pub mod final_checks;
