@@ -1,310 +1,156 @@
 # Pauli
 
 A Rust execution gateway for durable order submission, lifecycle
-management, execution reconciliation and restart recovery.
+management, execution reconciliation, and restart recovery.
 
-Pauli's first external execution destination is Coinbase Advanced Trade.
+Pauli turns an approved trading intention into one tracked
+destination order and a verified record of what executed.
 
-## Purpose
+Its first external destination is Coinbase Advanced Trade spot.
 
-Pauli connects approved trading intentions to execution destinations.
+## Architecture
 
-Its responsibilities include:
+```mermaid
+flowchart LR
+    DIRAC["Dirac - Planned"] -.-> RISK["riskrt - Planned"]
+    RISK -.-> INTENT["Intent and Preflight"]
 
-- Validating execution requests and destination constraints.
-- Maintaining stable client and venue order identifiers.
-- Persisting execution intent before external side effects.
-- Coordinating order submission and cancellation.
-- Observing order status and cumulative executions.
-- Normalizing and deduplicating individual fills.
-- Reconciling venue evidence against local execution records.
-- Recovering durable execution state after failures.
+    INTENT --> PLAN["Approved Plan"]
+    PLAN --> CLAIM["One-Send Claim"]
+    CLAIM --> SEND["Single Submission"]
+    SEND --> VENUE["Coinbase"]
 
-Strategy selection belongs to Dirac. Valuation and hedge calculations
-belong to ferrumquant. Portfolio and pre-trade risk decisions belong
-to riskrt.
+    VENUE --> MON["Monitor and Cancel"]
+    MON --> REC["Terminal Reconciliation"]
+    REC --> CHK["Verified Checkpoint"]
 
-Pauli owns the execution lifecycle and destination coordination.
+    CHK -.-> DESK["ferrumdesk - Planned"]
+```
 
-## Development status
+See [Architecture](docs/architecture.md) for the complete design.
 
-Pauli currently supports a supervised, single-order spot execution
-workflow for Coinbase.
+## Capabilities
 
-Implemented capabilities:
-
-- Validated fixed-point order quantities and prices.
-- Order lifecycle and execution deduplication.
-- Durable journals with exclusive writer ownership.
-- Restart recovery and checkpoint integrity verification.
-- Coinbase Ed25519 authentication.
-- Public product metadata and top-of-book observations.
-- Authenticated accounts, order history and fill history.
-- Client-order-ID search and uncertain-submission reconciliation
-  primitives.
-- Execution normalization and cumulative fill checks.
-- Local preflight and Coinbase order previews.
+- Fixed-point quantities in lots and prices in ticks.
+- Explicit order lifecycle with execution deduplication.
+- Checksummed append-only journal with exclusive writer ownership.
+- Deterministic replay and restart recovery.
+- Coinbase Ed25519 authentication and bounded paginated reads.
+- Exact-decimal preflight and Coinbase order previews.
 - Digest-bound, expiring operator approval.
 - Portfolio locking and durable one-send submission claims.
-- Feature-gated live order submission.
-- Historical monitoring of accepted orders.
-- Supervised single-order cancellation.
-- Durable venue evidence collection.
-- Terminal execution reconciliation and checkpoint verification.
+- Feature-gated live submission and single-order cancellation.
+- Bracketed venue evidence and terminal reconciliation.
+- Immutable recovery checkpoints and durable completion records.
 
-The live submission, cancellation and terminal reconciliation paths
-have not yet been exercised through a complete real-order lifecycle.
+## Design Principles
 
-Operator approval is currently supervised local authorization.
-Authenticated riskrt integration is not yet implemented.
+- Persist intent before any external side effect.
+- Never automatically resubmit an uncertain order.
+- Treat acceptance, execution, and cancellation as separate facts.
+- Fail closed when identity or evidence is inconsistent.
+- Exact arithmetic. No floating-point values in the execution path.
+- Single owner of mutable execution state.
+- Bounded reads, bounded files, and bounded retained orders.
+- Safe Rust. `unsafe_code` is forbidden across the workspace.
 
 ## Workspace
 
+The workspace contains six library crates. There is no long-running
+service binary yet. Every workflow is driven through examples.
+
 | Crate | Responsibility |
-| --- | --- |
-| pauli-core | Execution types, lifecycle, journals and replay |
-| pauli-coinbase | Coinbase protocols, authentication and venue observations |
-| pauli-reconcile | Fill normalization and execution reconciliation |
-| pauli-recovery | Durable recovery checkpoints and integrity verification |
-| pauli-intent | Trading intentions, exact decimals, preflight and previews |
-| pauli-submit | Approval, submission, monitoring, cancellation and settlement evidence |
+|-------|----------------|
+| `pauli-core` | Order types, lifecycle, journal, and replay |
+| `pauli-coinbase` | Coinbase authentication, reads, and response classification |
+| `pauli-reconcile` | Fill normalization and cumulative comparison |
+| `pauli-recovery` | Immutable reconciliation checkpoints |
+| `pauli-intent` | Intent, exact decimals, preflight, and previews |
+| `pauli-submit` | Approval, submission, monitoring, cancellation, and completion |
+
+## Quick Start
+
+Build and validate the workspace:
+
+```bash
+cargo build --workspace --locked
+cargo test --workspace --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+Run the complete offline order lifecycle:
+
+```bash
+RUN_DIR=$(mktemp -d)
+
+cargo run -p pauli-submit --example complete_order -- \
+    demo "$RUN_DIR/completion"
+```
+
+The demo approves, submits through a simulated transport,
+reconciles a partially filled and cancelled order, publishes a
+terminal checkpoint, and records durable completion.
+
+It loads no credentials and sends no network requests.
+
+See [Quick Start](docs/quick_start.md) for the guided tour.
+
+## Live Trading Boundary
+
+Default builds cannot transmit an order or a cancellation.
+
+The authenticated order adapters compile only with the
+`live-trading` feature of `pauli-submit`.
+
+Enabling the feature does not authorize or transmit anything.
+A real order additionally requires a fresh passing preview, an
+operator-typed confirmation, and an explicit command-line flag.
+
+The live submission, cancellation, and terminal reconciliation
+paths have not yet been exercised through a complete real-order
+lifecycle.
+
+See [Operations](docs/operations.md) before using real credentials.
 
 ## Ecosystem
 
 | Project | Responsibility |
-| --- | --- |
+|---------|----------------|
 | Dirac | Strategy analysis and trade proposals |
-| ferrumquant | Valuation, sensitivities and hedge calculations |
+| ferrumquant | Valuation, sensitivities, and hedge calculations |
 | cuPricer | GPU-accelerated quantitative analytics |
-| riskrt | Portfolio risk, exposure limits and execution authorization |
+| riskrt | Portfolio risk, exposure limits, and execution authorization |
 | Pauli | External execution and recovery |
 | Planck | Controlled matching destination for integration testing |
 | Maxwell | Market data ingestion and publication |
-| ferrumdesk | Execution accounting, positions and operator visibility |
+| ferrumdesk | Execution accounting, positions, and operator visibility |
 | ferrumlog | Centralized audit and application logging |
-| Faraday | Infrastructure, deployment and integration testing |
+| Faraday | Infrastructure, deployment, and integration testing |
 
-These relationships describe the intended integrated ecosystem.
-Not all service-to-service interfaces have been implemented.
-
-## Execution lifecycle
-
-```mermaid
-flowchart TD
-    D["Dirac trade proposal"] --> R["Risk approval"]
-    Q["ferrumquant analytics"] --> D
-    Q --> R
-
-    R --> P["Pauli execution preparation"]
-    P --> V["Local preflight and venue preview"]
-    V --> A["Supervised operator approval"]
-    A --> C["Durable submission claim"]
-    C --> S["Single submission attempt"]
-
-    S --> E["Accepted"]
-    S --> U["Uncertain"]
-    S --> N["Declined"]
-
-    U --> H["Reconciliation by client order ID"]
-    E --> M["Historical order monitoring"]
-    H --> M
-    M --> X["Supervised cancellation when required"]
-    X --> M
-
-    M --> F["Collect individual fill evidence"]
-    F --> T["Terminal reconciliation"]
-    T --> K["Verified recovery checkpoint"]
-
-    K -. "Future accounting integration" .-> B["ferrumdesk"]
-    K -. "Future completion authorization" .-> R
-```
-
-The recovery checkpoint does not currently release the conservative
-next-order gate.
-
-## Execution safety
-
-Pauli must preserve the following invariants:
-
-- Persist intent before attempting an external side effect.
-- Never automatically resubmit an uncertain order.
-- Never regenerate a client order ID merely because a request timed out.
-- Bind approvals to the exact payload and enforce their expiry.
-- Revalidate destination conditions before submission.
-- Treat acceptance separately from execution.
-- Treat cancellation acknowledgment separately from cancellation.
-- Account for fills that race with cancellation.
-- Preserve observed outcomes even when persistence fails.
-- Retain original submission and cancellation evidence.
-- Fail closed when identity or execution evidence is inconsistent.
-
-A terminal order may still require execution and fee reconciliation.
-
-A cancelled order may have a nonzero executed quantity.
-
-## Numeric conventions
-
-Quantities are represented as integer lots.
-
-Prices are represented as integer ticks.
-
-Instrument metadata supplies the exact quantity and price increments.
-
-For example, an instrument with a price increment of 0.01 USD
-represents a price of 100.25 USD as 10,025 ticks.
-
-Decimal wire values must be converted using exact arithmetic.
-
-Floating-point values must not be used to represent execution
-quantities, wire prices or order identifiers.
-
-The initial execution scope uses positive prices and base-sized
-spot limit orders.
-
-## Build requirements
-
-- Rust 1.85 or newer.
-- Cargo.
-- A filesystem supporting the journal's ownership and durability
-  requirements.
-
-The workspace uses Rust edition 2024.
-
-Commit Cargo.lock to preserve reproducible dependency resolution.
-
-## Build and validation
-
-```bash
-cargo fmt --all
-cargo check --workspace --all-targets --locked
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-```
-
-Validate the optional live-trading feature:
-
-```bash
-cargo check -p pauli-submit \
-    --all-targets \
-    --features live-trading \
-    --locked
-
-cargo test -p pauli-submit \
-    --features live-trading \
-    --locked
-
-cargo clippy -p pauli-submit \
-    --all-targets \
-    --features live-trading \
-    --locked \
-    -- -D warnings
-```
-
-These validation commands do not submit or cancel actual orders.
-
-## Offline demonstrations
-
-Create a temporary parent directory:
-
-```bash
-RUN_DIR=$(mktemp -d)
-```
-
-Demonstrate the core execution lifecycle:
-
-```bash
-cargo run -p pauli-core --example crypto_lifecycle
-```
-
-Demonstrate coordinated journal recovery:
-
-```bash
-cargo run -p pauli-core --example coordinated_recovery -- \
-    "$RUN_DIR/coordinated.journal"
-```
-
-Demonstrate durable reconciliation:
-
-```bash
-cargo run -p pauli-recovery --example durable_reconciliation -- \
-    "$RUN_DIR/recovery"
-```
-
-Demonstrate supervised submission using fictional venue responses:
-
-```bash
-cargo run -p pauli-submit --example supervised_transport -- \
-    "$RUN_DIR/submission"
-```
-
-These examples use local state or simulated execution.
-They do not transmit Coinbase orders.
-
-## Coinbase connectivity
-
-Coinbase credentials are stored in a local dotenv file, typically
-.env_dev.
-
-Use separate View-only and View-and-Trade API keys.
-
-Neither credential should have Transfer permission.
-
-Do not commit credentials, include them in source archives or print
-them in diagnostic output.
-
-Rotate any credentials that were previously exposed.
-
-The live-trading feature must be explicitly enabled for authenticated
-order submission and cancellation adapters.
-
-Enabling the feature alone does not authorize or transmit an order.
-
-See the supervised execution guide for operational procedures.
+This table describes the intended integrated ecosystem.
+Pauli does not yet exchange messages with any of these projects.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Execution model](docs/execution-model.md)
-- [Journal format](docs/journal-format.md)
-- [Disk journal](docs/disk-journal.md)
-- [Journal restart](docs/journal-restart.md)
-- [Coinbase history](docs/coinbase-history.md)
-- [Execution preflight](docs/preflight.md)
-- [Order preview](docs/order-preview.md)
-- [Cumulative reconciliation](docs/cumulative-reconciliation.md)
-- [Recovery checkpoints](docs/recovery-checkpoints.md)
-- [Supervised execution](docs/supervised-execution.md)
+| Document | Description |
+|----------|-------------|
+| [Quick Start](docs/quick_start.md) | Build, offline tour, and example index |
+| [Architecture](docs/architecture.md) | Crates, lifecycle, invariants, and boundaries |
+| [Persistence](docs/persistence.md) | Journal, checkpoint, and evidence file formats |
+| [Operations](docs/operations.md) | Credentials and the supervised Coinbase workflow |
+| [Testing](docs/testing.md) | Test organization, commands, and known issues |
+| [Roadmap](docs/roadmap.md) | Status, limitations, and next milestones |
 
-The supervised execution guide is the primary operational reference
-for the Coinbase execution workflow.
+## Development Status
 
-## Roadmap
+Pauli supports a supervised, single-order spot workflow.
 
-### Completed foundations
+The offline path is exercised end to end by the test suite and
+the offline demo.
 
-- Execution types and lifecycle.
-- Durable journaling.
-- Coinbase authentication and market observations.
-- Execution normalization and recovery.
-- Supervised submission.
-- Historical monitoring and supervised cancellation.
-- Terminal reconciliation and checkpoint recovery.
+The next phase introduces recovery-aware portfolio admission,
+authenticated riskrt approval, and a continuously running
+execution service.
 
-### Next milestones
-
-- Preserve historical instrument metadata in approved plans.
-- Durable execution completion records.
-- Recovery-aware portfolio admission.
-- Controlled sequential order execution.
-- Complete uncertain-submission recovery workflow.
-- Background monitoring and reconciliation supervision.
-- Authenticated riskrt integration.
-- Execution accounting integration with ferrumdesk.
-- Dirac proposal consumption.
-- Multi-leg execution coordination.
-- Temporary exposure limits and hedge completion.
-- Crypto derivative execution adapters.
-- Operational deployment through Faraday.
-
-The first live pilot remains restricted to a separately authorized
-single spot order.
+See the [Roadmap](docs/roadmap.md) for implementation priorities.

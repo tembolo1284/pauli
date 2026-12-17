@@ -1,520 +1,503 @@
-# Pauli architecture
+# Pauli Architecture
 
-## Goal
+## 1. Introduction
 
-Pauli turns approved trading intentions into durable, tracked
-destination orders and normalized execution events.
+Pauli is the execution gateway of the trading ecosystem.
 
-The initial external destination is Coinbase Advanced Trade.
-The initial execution scope is supervised crypto spot trading.
+It accepts an approved trading intention, submits exactly one
+destination order for it, follows that order to a terminal
+state, and produces a verified record of what executed.
 
-Future scope includes crypto derivatives and coordinated multi-leg
-execution.
+The initial destination is Coinbase Advanced Trade.
+The initial scope is supervised, single-order crypto spot.
 
-## Design principles
+Pauli is currently a set of libraries driven by examples.
+It is not yet a continuously running service.
 
-- Exact fixed-point arithmetic for execution quantities and prices.
-- Explicit order lifecycle transitions.
+## 2. System Context
+
+```mermaid
+flowchart LR
+    DIRAC["Dirac"] -.-> RISK["riskrt"]
+    QUANT["ferrumquant / cuPricer"] -.-> DIRAC
+    QUANT -.-> RISK
+
+    RISK -.-> PAULI["Pauli"]
+    MAXWELL["Maxwell"] -.-> PAULI
+
+    PAULI --> COINBASE["Coinbase Advanced Trade"]
+    PAULI -.-> PLANCK["Planck"]
+
+    PAULI -.-> DESK["ferrumdesk"]
+    PAULI -.-> LOG["ferrumlog"]
+```
+
+Solid lines are implemented. Dotted lines are planned.
+
+### 2.1 Pauli Responsibilities
+
+- Destination preparation and constraint validation.
+- Stable client and venue order identifiers.
 - Durable intent before external side effects.
-- Stable client and destination order identifiers.
-- Conservative treatment of uncertain submission outcomes.
-- Execution deduplication.
-- Deterministic replay.
-- Explicit ownership of mutable execution state.
-- Bounded data collection.
-- Conservative portfolio admission.
-- Separation of execution, strategy, valuation and risk.
-
-## Workspace architecture
-
-```mermaid
-flowchart TD
-    Submit["pauli-submit"]
-    Intent["pauli-intent"]
-    Coinbase["pauli-coinbase"]
-    Recovery["pauli-recovery"]
-    Reconcile["pauli-reconcile"]
-    Core["pauli-core"]
-
-    Submit --> Intent
-    Submit --> Coinbase
-    Submit --> Recovery
-    Submit --> Reconcile
-    Submit --> Core
-
-    Intent --> Coinbase
-    Intent --> Core
-
-    Recovery --> Reconcile
-    Recovery --> Core
-
-    Reconcile --> Core
-```
-
-### pauli-core
-
-Destination-independent execution primitives:
-
-- Client order identifiers.
-- Canonical instrument identifiers.
-- Quantities and prices.
-- Order instructions.
-- Normalized executions.
-- Order lifecycle state.
-- Execution deduplication.
-- Bounded order manager.
-- Journal record encoding.
-- Disk journaling.
-- Coordinated persistence and state changes.
-- Deterministic replay.
-
-The core does not authenticate with or submit orders to Coinbase.
-
-### pauli-coinbase
-
-Coinbase-specific integration:
-
-- Public product metadata.
-- Top-of-book observations.
-- Ed25519 authentication.
-- Account observations.
-- Permission and portfolio observations.
-- Order history.
-- Fill history.
-- Targeted historical order observations.
-- Client-order-ID search.
-- Venue submission response classification.
-
-Destination-specific JSON remains separate from normalized execution
-state.
-
-### pauli-reconcile
-
-Normalization and reconciliation:
-
-- Conversion of execution quantities into lots.
-- Conversion of execution prices into ticks.
-- Validation of instrument increments.
-- Deduplication of execution identifiers.
-- Lifecycle preview using normalized executions.
-- Comparison of cumulative local and venue execution quantities.
-
-Reconciliation must not silently alter a conflicting execution.
-
-### pauli-recovery
-
-Durable recovery checkpoints:
-
-- Recovery input retention.
-- Source execution evidence.
-- Reconstructed execution journals.
-- Checkpoint integrity metadata.
-- Recovery and verification.
-- Comparison between reconstructed state and retained evidence.
-
-Recovery must not transmit an order.
-
-### pauli-intent
-
-Execution preparation:
-
-- Trading proposal and approval identifiers.
-- Destination and instrument mapping.
-- Exact decimal arithmetic.
-- Spot order payload construction.
-- Product constraint validation.
-- Balance and permission validation.
-- Local market preflight.
-- Coinbase venue previews.
-- Preview evidence retention.
-
-The current intent model is not an authenticated riskrt approval
-contract.
-
-### pauli-submit
-
-Supervised execution orchestration:
-
-- Expiring execution plans.
-- Digest-bound operator approval.
-- Portfolio locks.
-- Durable one-send claims.
-- Send-start markers.
-- Final submission checks.
-- Transport classification.
-- Outcome persistence.
-- Historical accepted-order inspection.
-- Targeted order monitoring.
-- Durable cancellation intent.
-- Single-order cancellation.
-- Durable terminal venue evidence.
-- Execution and fee reconciliation.
-- Terminal checkpoint publication and recovery.
-
-Live destination operations require the live-trading feature.
-
-## Responsibility boundaries
-
-### Dirac
-
-Owns strategy selection and construction of trading proposals.
-
-Future proposals may include:
-
-- Relative-value opportunities.
-- Spot and derivative basis trades.
-- Carry strategies.
-- Multi-instrument hedge requirements.
-- Execution urgency and strategy constraints.
-
-Dirac does not own venue order state.
-
-### ferrumquant and cuPricer
-
-Own quantitative analytics:
-
-- Fair-value calculations.
-- Pricing models.
-- Hedge ratios.
-- Sensitivities.
-- Scenario valuation.
-- CPU and GPU quantitative calculations.
-
-Analytics may inform Dirac and riskrt.
-
-They do not authorize destination orders directly.
-
-### riskrt
-
-Owns portfolio risk decisions:
-
-- Pre-trade approval.
-- Exposure and concentration limits.
-- Margin and collateral constraints.
-- Temporary unhedged exposure.
-- Portfolio stress scenarios.
-- Approved execution quantities.
-
-The authenticated riskrt-to-Pauli contract remains to be implemented.
-
-### Pauli
-
-Owns external execution:
-
-- Destination preparation.
-- Durable execution authorization records.
 - Order submission and cancellation.
-- Order observations.
-- Venue execution reconciliation.
+- Order observation.
+- Execution normalization and reconciliation.
 - Restart recovery.
-- Execution outcome evidence.
+- Retained evidence of every outcome.
 
-Pauli must not independently invent strategy decisions or increase
-approved trading quantities.
+### 2.2 Non-Responsibilities
 
-### ferrumdesk
+| Concern | Owner |
+|---------|-------|
+| Strategy selection and trade proposals | Dirac |
+| Valuation, sensitivities, hedge ratios | ferrumquant, cuPricer |
+| Pre-trade approval and exposure limits | riskrt |
+| Market data | Maxwell |
+| Positions, cash, fees, and P&L | ferrumdesk |
+| Centralized audit logging | ferrumlog |
+| Deployment and integration testing | Faraday |
 
-Intended owner of execution accounting and position representation:
+Pauli must not invent strategy decisions or increase an
+approved quantity.
 
-- Trade records.
-- Positions.
-- Cash movements.
-- Fees.
-- Realized and unrealized P&L.
-- Operator execution visibility.
-
-The current terminal checkpoint does not post accounting entries
-to ferrumdesk.
-
-### Other infrastructure
-
-- Planck provides a controlled matching destination.
-- Maxwell provides market data.
-- ferrumlog provides centralized logging and audit infrastructure.
-- Faraday provides deployment and integration testing infrastructure.
-
-## Submission lifecycle
+## 3. Workspace Layers
 
 ```mermaid
 flowchart TD
-    A["Passing preview evidence"] --> B["Expiring execution plan"]
-    B --> C["Operator confirmation"]
-    C --> D["Portfolio ownership"]
-    D --> E["Durable one-send claim"]
-    E --> F["Final checks"]
-    F --> G["Durable send-start marker"]
-    G --> H["Single transport attempt"]
+    SUBMIT["pauli-submit"]
+    INTENT["pauli-intent"]
+    RECOVERY["pauli-recovery"]
+    RECONCILE["pauli-reconcile"]
+    COINBASE["pauli-coinbase"]
+    CORE["pauli-core"]
 
-    H --> I["Accepted"]
-    H --> J["Declined"]
-    H --> K["Uncertain"]
+    SUBMIT --> INTENT
+    SUBMIT --> RECOVERY
+    SUBMIT --> RECONCILE
+    SUBMIT --> COINBASE
+    SUBMIT --> CORE
 
-    I --> L["Persist outcome"]
-    J --> L
-    K --> L
+    INTENT --> COINBASE
+    INTENT --> CORE
 
-    I --> M["Monitor accepted order"]
-    K --> N["Reconcile by client order ID"]
-    J --> O["Conservative review"]
+    RECOVERY --> RECONCILE
+    RECOVERY --> COINBASE
+    RECOVERY --> CORE
+
+    RECONCILE --> COINBASE
+    RECONCILE --> CORE
+
+    COINBASE --> CORE
 ```
 
-The external request is never automatically retried.
+| Crate | Owns | Key types |
+|-------|------|-----------|
+| `pauli-core` | Destination-independent order state | `NewOrder`, `TrackedOrder`, `OrderManager`, `Coordinator`, `JournalWriter` |
+| `pauli-coinbase` | Everything Coinbase-shaped | `PublicClient`, `ReadOnlyClient`, `SubmissionOutcome`, `History` |
+| `pauli-reconcile` | Venue fills to internal executions | `ExecutionPlan`, `CumulativeAssessment` |
+| `pauli-recovery` | Immutable checkpoints | `RecoveryInput`, `RecoveryCheckpoint` |
+| `pauli-intent` | What is to be traded and whether it may be | `OrderIntent`, `RiskApproval`, `ExactDecimal`, `PreflightDecision` |
+| `pauli-submit` | The supervised workflow | `PlanDraft`, `ApprovedPlan`, `SendPermit`, `AcceptedClaim`, `VenueEvidence` |
 
-An existing claim must not be removed merely to allow another
-submission attempt.
+### 3.1 Layering Rules
 
-An outcome persistence failure does not erase an observed
-destination response from the returned execution receipt.
+`pauli-core` performs no network operations and knows nothing
+about Coinbase.
 
-## Ownership model
+`pauli-coinbase` exposes reads and order preview only. Its
+account, snapshot, and preview calls reject a key that has
+Trade or Transfer permission.
 
-Portfolio locking coordinates cooperating Pauli processes.
+Order creation and cancellation exist in exactly one place:
+the private `trading` module of `pauli-submit`, compiled only
+with the `live-trading` feature.
 
-All cooperating submission and cancellation processes must use the
-same durable lock and claim directories.
+## 4. Numeric Model
 
-A portfolio lease is held through submission or cancellation
-outcome persistence.
+Quantity is an integer count of lots. Price is an integer
+count of ticks. Both must be positive.
 
-The lock does not coordinate independent applications, manual
-Coinbase activity or processes using unrelated lock directories.
+`InstrumentSpec` supplies the exact decimal size of one lot
+and one tick, with at most 18 decimal places.
 
-The current pilot admission policy is deliberately conservative.
+| Field | Example |
+|-------|---------|
+| Instrument | `CRYPTO:SPOT:BTC:USD` |
+| Destination symbol | `BTC-USD` |
+| Quantity increment | 0.00000001 BTC |
+| Price increment | 0.01 USD |
+| 1000 lots | 0.00001000 BTC |
+| 9000000 ticks | 90000.00 USD |
 
-A verified terminal recovery checkpoint does not yet release
-the next-order gate.
+Wire decimals are converted with `ExactDecimal`, which uses
+checked integer arithmetic.
 
-## Monitoring and cancellation
+Signs, scientific notation, fractional lots, fractional ticks,
+and overflow are rejected. Nothing is rounded silently.
 
-Monitoring is bound to the original accepted claim.
+Venue amounts that Pauli does not normalize, such as
+commissions, remain strings.
 
-The historical approval is validated against its claim and
-send-start timestamps rather than its current expiry.
+## 5. Order Lifecycle
 
-The order observation must agree with:
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> PendingSubmit: submission_started
+    PendingSubmit --> SubmissionUnknown: submission_uncertain
+    PendingSubmit --> Working: acknowledged
+    SubmissionUnknown --> Working: acknowledged
+    PendingSubmit --> Rejected: rejected
+    SubmissionUnknown --> Rejected: rejected
 
-- Authenticated portfolio.
-- Original client order ID.
-- Accepted venue order ID.
-- Product.
-- Order side.
-- Product type.
-- Quantity units.
-- Approved limit order configuration.
+    Working --> PartiallyFilled: execution
+    PartiallyFilled --> Filled: execution
+    Working --> Filled: execution
 
-Cancellation is separately supervised.
+    Working --> PendingCancel: cancel_requested
+    PartiallyFilled --> PendingCancel: cancel_requested
+    PendingCancel --> Working: cancel_rejected
+    PendingCancel --> PartiallyFilled: cancel_rejected
+    PendingCancel --> Cancelled: cancel_confirmed
+    Working --> Cancelled: cancel_confirmed
+    PartiallyFilled --> Cancelled: cancel_confirmed
 
-The cancellation request must target exactly one saved venue
-order ID.
+    Filled --> [*]
+    Cancelled --> [*]
+    Rejected --> [*]
+```
 
-The cancellation intent is persisted before transmission.
+The diagram omits some edges for readability. The rules below
+are complete.
 
-An acknowledged cancellation request is not a confirmed
-cancelled order.
+### 5.1 Submission
 
-Fills may occur before, during or after a cancellation request.
+Registration creates an order in `Created`. It does not submit
+anything.
 
-The monitor reports cumulative venue evidence; it is not a
-background event processor.
+A timeout after the request was sent becomes
+`SubmissionUnknown`. The destination may have accepted it.
 
-## Terminal reconciliation
+An unresolved submission is never resent and never receives a
+fresh client order ID. It is resolved by evidence: an
+acknowledgment, a rejection, a cancellation, or an execution.
 
-Terminal reconciliation uses a bracketed observation:
+### 5.2 Executions
+
+Fill quantity is incremental.
+
+An execution is accepted in every status except `Created`,
+`Rejected`, and `Filled`. It can therefore resolve an uncertain
+submission before any acknowledgment arrives.
+
+| Case | Result |
+|------|--------|
+| Same execution ID, same payload | `Duplicate`, state unchanged |
+| Same execution ID, different payload | Error |
+| Quantity exceeds the unfilled remainder | Error |
+| Execution for a different order | Error |
+| Total reaches the order quantity | `Filled` |
+
+An error leaves the order unchanged.
+
+### 5.3 Cancellation
+
+`cancel_requested` records intent only.
+
+`cancel_confirmed` closes the unfilled remainder. It is also
+accepted without a prior request, which covers venue-initiated
+cancellation and expiry.
+
+A fill that arrives after confirmation is still applied. A
+cancelled order can have a nonzero filled quantity, and a late
+fill that completes the order moves it to `Filled`.
+
+A cancellation confirmation that arrives after a complete fill
+is a duplicate. The order stays `Filled`.
+
+### 5.4 Retention
+
+`OrderManager` has a fixed capacity and retains completed
+orders so that a client order ID can never be reused.
+
+Reaching capacity rejects further registration.
+
+## 6. Durable State
+
+`Coordinator` owns an `OrderManager` and an exclusively locked
+journal. Every change follows the same three steps.
+
+```mermaid
+flowchart LR
+    CMD["Register or Event"] --> CAND["Apply to Candidate Copy"]
+    CAND -->|"Invalid"| REJECT["Reject, Nothing Written"]
+    CAND -->|"Valid"| JOURNAL["Append and Sync"]
+    JOURNAL -->|"I/O Error"| BLOCK["Coordinator Blocked"]
+    JOURNAL -->|"Synced"| PUBLISH["Publish Candidate"]
+```
+
+An invalid change is never journaled.
+
+A change is visible in memory only after its record has been
+synchronized.
+
+A write or synchronization error blocks the coordinator
+permanently, because the on-disk result is ambiguous.
+
+### 6.1 Replay Contract
+
+Replay starts at sequence 1 and requires contiguous records.
+
+A sequence gap, a repeated sequence, an event for an unknown
+order, or an invalid transition fails reconstruction.
+
+Replay builds fresh state and performs no destination
+requests. Recovered local state still needs destination
+reconciliation before trading can resume.
+
+File formats are specified in [Persistence](persistence.md).
+
+## 7. Execution Preparation
+
+`pauli-intent` turns a proposal into an exact Coinbase payload
+and the evidence that it was checked.
 
 ```mermaid
 flowchart TD
-    A["Load original accepted claim"] --> B["Authenticate View-only session"]
-    B --> C["First order observation"]
-    C --> D["Collect bounded fill pages"]
-    D --> E["Second order observation"]
-    E --> F["Retain checksummed venue evidence"]
-    F --> G["Normalize and deduplicate executions"]
-    G --> H["Compare quantities, counts, values and fees"]
-    H --> I{"Stable, settled and consistent?"}
-    I -->|Yes| J["Publish terminal checkpoint"]
-    I -->|No| K["Retain evidence for review"]
-    J --> L["Recover and independently verify"]
+    INTENT["OrderIntent"] --> FP["SHA-256 Fingerprint"]
+    FP --> APPROVAL["RiskApproval Bound to Fingerprint"]
+    APPROVAL --> PREPARE["Prepare Exact Payload"]
+    SNAP["Product, Permission, Balance Snapshots"] --> PREFLIGHT["Local Preflight"]
+    PREPARE --> PREFLIGHT
+    BOOK["Top of Book"] --> PASSIVE["Passive Price Check"]
+    PREFLIGHT --> PREVIEW["Coinbase Order Preview"]
+    PASSIVE --> PREVIEW
+    PREVIEW --> EVIDENCE["Preview Evidence File"]
 ```
 
-The observations are not an atomic venue snapshot.
+The fingerprint binds proposal, leg, portfolio, destination,
+order fields, numeric units, and post-only behavior. Changing
+any of them invalidates the approval.
 
-Consistency between the first and second observations increases
-confidence in the captured execution evidence but does not prove
-that the venue history is immutable.
+Preflight checks approval expiry, quantity and notional caps,
+snapshot freshness, product identity and increments, product
+restrictions, portfolio scope, and available quote balance
+plus a configured fee buffer.
 
-The audit compares:
+An insufficient balance is returned as a structured rejection
+with required and available amounts. Every other failure is an
+error.
 
-- Reported cumulative filled quantity.
-- Normalized individual execution quantities.
-- Unique execution count.
-- Reported number of fills.
-- Reported executed value.
-- Exact reconstructed execution value.
-- Reported commissions.
-- Reported total fees.
+The only supported instruction is a base-sized limit order
+that is good-till-cancelled.
 
-Missing fields, unsupported precision, conflicting duplicates
-and incompatible instrument increments require investigation.
-
-The terminal checkpoint is a reconstructed execution lifecycle,
-not a chronological recording of every original venue event.
-
-It is separate from any existing running execution journal.
-
-## Durable storage model
+## 8. Supervised Submission
 
 ```mermaid
 flowchart TD
-    Plan["Approved plan"] --> Claim["Attempt record"]
-    Claim --> Started["Send-start marker"]
-    Started --> Outcome["Submission outcome"]
+    A["Passing Preview Evidence"] --> B["Expiring Plan"]
+    B --> C["Operator Types Confirmation"]
+    C --> D["Portfolio Lease"]
+    D --> E["Final Checks"]
+    E --> F["Durable One-Send Claim"]
+    F --> G["Final Checks"]
+    G --> H["Durable Send-Start Marker"]
+    H --> H2["Final Checks"]
+    H2 --> I["Single Transport Attempt"]
 
-    Outcome --> Observation["Accepted order observation"]
-    Observation --> CancelIntent["Cancellation intent"]
-    CancelIntent --> CancelOutcome["Cancellation outcome"]
+    I --> J["Accepted"]
+    I --> K["Declined"]
+    I --> L["Uncertain"]
 
-    Observation --> Evidence["Venue evidence file"]
-    CancelOutcome --> Observation
-
-    Evidence --> Input["Normalized checkpoint input"]
-    Input --> Journal["Reconstructed journal"]
-    Journal --> Seal["Checkpoint integrity seal"]
-    Seal --> Terminal["Terminal report"]
+    J --> M["Persist Outcome"]
+    K --> M
+    L --> M
 ```
 
-Original attempt records remain retained.
+### 8.1 Plan and Approval
 
-New evidence and checkpoint files use create-new semantics
-where applicable, rather than silently replacing prior evidence.
+A plan is derived from a preview evidence file and carries a
+SHA-256 digest over its entire content.
 
-Checksums detect unintended modification and corruption.
-They are not authentication against an actor who can replace
-both a file and its checksum.
+| Limit | Value |
+|-------|-------|
+| Maximum evidence age at planning | 60 seconds |
+| Maximum plan lifetime | 30 seconds |
+| Supported products | BTC-USD, ETH-USD, SOL-USD |
+| Side | Buy, post-only |
+| Limit-price notional | 1 to 25 USD |
 
-## Replay contract
+The operator approves by typing `APPROVE ONE ORDER` followed
+by the plan digest. A plan has a mode, `OfflineOnly` or
+`SupervisedLive`, and an offline plan cannot reach the live
+entry point.
 
-Replay begins at sequence one and requires contiguous journal
-records.
+Version 2 plans bind the instrument's increments and minimum
+lot count into the digest. Reconciliation later uses those
+historical units and never depends on current venue metadata.
 
-A sequence gap, repeated record sequence, unknown order or
-invalid lifecycle transition fails reconstruction.
+### 8.2 Claim and Send
 
-Recovery constructs fresh state.
+The claim file name is a hash of destination, portfolio, and
+client order ID. It is created with create-new semantics, so a
+second claim for the same client order ID fails, even with a
+different plan.
 
-A failed recovery must not replace verified existing state.
+Claims are never removed automatically.
 
-Repeated execution delivery is valid only when the execution
-identifier and normalized payload agree.
+The send-start marker is synchronized before the transport is
+invoked. If it cannot be written, nothing is sent.
 
-Replay performs no destination requests.
+Final checks run three times: before the claim, before the
+marker, and again after the marker. A failure at any point is
+recorded as a not-sent outcome.
 
-## Instrument contract
+The transport makes one attempt. Redirects and retries are
+disabled.
 
-Each instrument definition provides:
+### 8.3 Outcomes
 
-- Canonical internal identifier.
-- Destination symbol.
-- Exact quantity increment.
-- Exact price increment.
-- Minimum order quantity in internal lots.
+| Outcome | Meaning | Next action |
+|---------|---------|-------------|
+| Accepted | Venue returned a matching order ID | Monitor the order |
+| Declined | Venue explicitly refused the request | Review |
+| Uncertain | Timeout, malformed, mismatched, or duplicate reply | Reconcile by client order ID |
 
-Venue preflight additionally considers applicable product
-restrictions and order constraints.
+The classified response and the result of persisting it are
+returned separately. A storage failure never erases an observed
+venue response.
 
-Instrument metadata can change over time.
+### 8.4 Admission
 
-The current terminal reconstruction requires trusted historical
-quantity and price increments supplied explicitly.
+Before sending, the live path refuses to proceed if the venue
+reports any open order, or if another attempt for the same
+portfolio exists in the claim directory in any state other
+than a clean recorded no-send.
 
-A future approved plan must retain these historical units
-directly so that recovery does not depend on current venue
-metadata.
+A verified completion record does not yet release this gate.
 
-## Future multi-leg execution
+## 9. Monitoring and Cancellation
 
-A multi-leg proposal is not equivalent to an atomic venue order.
+Monitoring loads the original accepted claim and requests that
+one order by its saved venue order ID, using the View-only key.
 
-Pauli must explicitly represent:
+The historical approval is validated at its claim and
+send-start timestamps, not against the current time.
 
-- Proposal identity.
-- Individual leg identity.
-- Approved leg quantities.
-- Submitted quantities.
-- Executed quantities.
-- Remaining quantities.
-- Temporary unhedged exposure.
-- Hedge completion obligations.
-- Cancellation state.
-- Recovery state.
+Portfolio, order ID, client order ID, product, side, product
+type, size units, and limit configuration must all match.
+Missing fields fail closed. An unfamiliar status is unresolved.
 
-Execution of one leg can create material exposure before another
-leg completes.
+Each call is a single observation. There is no background
+poller.
 
-Future riskrt integration must authorize temporary exposure limits
-and permissible hedge actions.
+Cancellation is separately supervised:
 
-Pauli must not infer that all legs executed successfully merely
-because a submission was accepted.
+| Limit | Value |
+|-------|-------|
+| Confirmation text | `CANCEL ONE ORDER` plus venue order ID and plan digest |
+| Authorization lifetime | 60 seconds |
+| Maximum age of the pre-send observation | 15 seconds |
+| Requests per accepted claim | One |
 
-The sequential single-order workflow is the foundation for the
-future multi-leg coordinator.
+A cancellation intent is persisted before the request is sent.
+Once it exists, no further cancellation request is permitted
+for that claim, even if the process died before sending.
 
-## Future completion and accounting
+An acknowledgment is not a terminal status. Fills can race
+with cancellation.
 
-A terminal checkpoint alone does not establish that the execution
-obligation has been completely discharged.
+## 10. Terminal Reconciliation and Completion
 
-Future completion records must bind:
+```mermaid
+flowchart TD
+    A["Load Accepted Claim"] --> B["First Order Read"]
+    B --> C["Bounded Fill Pages"]
+    C --> D["Second Order Read"]
+    D --> E["Checksummed Venue Evidence"]
+    E --> F["Normalize and Deduplicate"]
+    F --> G["Compare Quantity, Count, Value, Fees"]
+    G --> H{"Stable, Settled, Consistent?"}
+    H -->|"Yes"| I["Publish Terminal Checkpoint"]
+    H -->|"No"| J["Keep Evidence for Review"]
+    I --> K["Record Completion"]
+```
 
-- Original claim identity.
-- Venue order identity.
-- Terminal evidence digest.
-- Verified recovery checkpoint.
-- Historical instrument metadata.
-- Accounting or downstream delivery state.
-- Explicit completion policy.
+The two order reads bracket the fill scan. Agreement between
+them is evidence of consistency, not an atomic snapshot.
 
-Completion must preserve the full execution and audit history.
+The audit compares four things independently:
 
-The next-order admission policy must consider unresolved prior
-attempts and outstanding execution obligations.
+- Sum of normalized lots against reported filled size.
+- Unique execution count against reported number of fills.
+- Sum of size times price against reported filled value.
+- Sum of commissions against reported total fees.
 
-A permanently retained completion record is preferable to
-deleting previous claims.
+There is no rounding tolerance.
 
-## Service architecture direction
+Only a stable, settled `FILLED`, `CANCELLED`, or `EXPIRED`
+order with every check consistent can publish a terminal
+checkpoint. `FAILED` requires manual review.
 
-The initial execution service should favor predictable ownership
-and recoverability over unnecessary concurrency.
+A completion record then binds the claim, the historical
+units, the checkpoint, and any cancellation records together.
 
-The intended concurrency model includes:
+Completion proves supported execution reconciliation. It does
+not post to ferrumdesk, release the client order ID claim, or
+authorize another order.
 
-- A single owner of mutable execution state.
-- Bounded command queues.
-- Bounded observation queues.
-- Independent venue I/O tasks.
-- Explicit backpressure.
-- Controlled shutdown.
-- Durable recovery before accepting new execution work.
+## 11. Ownership and Concurrency
 
-The current blocking HTTP adapters and supervised examples are
-not yet a continuously running execution service.
+Mutable order state has one owner. `OrderManager` and
+`Coordinator` are not shared across threads.
 
-Future optimization should preserve the execution invariants
-before introducing asynchronous or lower-latency paths.
+A journal has one writer, enforced by an exclusive advisory
+file lock. Readers take a shared lock and fail immediately if
+a writer is active.
 
-## Operational reference
+A portfolio has one active submitter, enforced by a lock file
+in a shared lock directory. The lease is held through outcome
+persistence for submission, cancellation, and completion.
 
-See [Supervised execution](supervised-execution.md) for:
+Locks are cooperative. They do not coordinate other
+applications, manual Coinbase activity, or Pauli processes
+pointed at a different lock directory.
 
-- Credential requirements.
-- Permission checks.
-- Operator approval.
-- Submission safety.
-- Monitoring.
-- Cancellation.
-- Terminal reconciliation.
-- Validation commands.
+HTTP is blocking, with a 5 second connect timeout and a
+15 second request timeout.
 
-Live execution procedures belong in that guide rather than
-being duplicated throughout the documentation.
+## 12. Trust Boundaries
+
+| Mechanism | Detects | Does not provide |
+|-----------|---------|------------------|
+| CRC-32 journal frames | Accidental corruption | Authentication |
+| SHA-256 file and plan digests | Modification | Protection from a writer who replaces file and digest |
+| Operator confirmation | An unintended or altered plan | Cryptographic identity |
+| `RiskApproval` | A changed intent | An authenticated riskrt decision |
+| Portfolio lock | A second cooperating submitter | Exclusion of other software |
+
+Credentials are read from an explicitly selected dotenv file.
+Process environment variables are not modified. Secrets are
+zeroized in memory and excluded from errors and debug output.
+
+## 13. Architectural Invariants
+
+- Intent is durable before any external side effect.
+- One client order ID produces at most one submission attempt.
+- An uncertain submission is never automatically resent.
+- Acceptance is not execution.
+- A cancellation acknowledgment is not cancellation.
+- A repeated execution is counted once.
+- A conflicting execution is an error, never an overwrite.
+- An observed venue response survives a persistence failure.
+- Existing evidence is never overwritten or deleted.
+- Inconsistent identity or evidence fails closed.
+- No floating-point value represents a quantity or a price.
+
+## 14. Related Documentation
+
+- [Quick Start](quick_start.md)
+- [Persistence](persistence.md)
+- [Operations](operations.md)
+- [Testing](testing.md)
+- [Roadmap](roadmap.md)
