@@ -4,6 +4,7 @@
 //! The read-only and simulator workflows remain available by default.
 
 pub mod account_lock;
+pub mod admission;
 pub mod approval;
 pub mod cancel;
 pub mod completion;
@@ -51,45 +52,61 @@ pub fn now_millis() -> Result<u64, SubmitError> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| failure("system clock is before Unix epoch"))?;
 
-    u64::try_from(elapsed.as_millis()).map_err(|_| failure("timestamp exceeds supported range"))
+    u64::try_from(elapsed.as_millis())
+        .map_err(|_| failure("timestamp exceeds supported range"))
 }
 
-pub(crate) fn failure(message: impl Into<String>) -> SubmitError {
+pub(crate) fn failure(
+    message: impl Into<String>,
+) -> SubmitError {
     SubmitError(message.into())
 }
 
-pub(crate) fn hash_value(value: &Value) -> Result<String, SubmitError> {
-    let bytes =
-        serde_json::to_vec(value).map_err(|_| failure("cannot encode value for hashing"))?;
+pub(crate) fn hash_value(
+    value: &Value,
+) -> Result<String, SubmitError> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|_| failure("cannot encode value for hashing"))?;
 
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-pub(crate) fn read_json(path: &Path) -> Result<Value, SubmitError> {
+pub(crate) fn read_json(
+    path: &Path,
+) -> Result<Value, SubmitError> {
     let mut bytes = Vec::new();
 
     File::open(path)
-        .map_err(|error| failure(format!("cannot open file: {error}")))?
+        .map_err(|error| {
+            failure(format!("cannot open file: {error}"))
+        })?
         .take((MAX_FILE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|error| failure(format!("cannot read file: {error}")))?;
+        .map_err(|error| {
+            failure(format!("cannot read file: {error}"))
+        })?;
 
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("file exceeds size limit"));
     }
 
-    serde_json::from_slice(&bytes).map_err(|_| failure("invalid JSON file"))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| failure("invalid JSON file"))
 }
 
-pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
-    let bytes =
-        serde_json::to_vec_pretty(value).map_err(|_| failure("cannot encode output file"))?;
+pub(crate) fn write_new(
+    path: &Path,
+    value: &Value,
+) -> Result<(), SubmitError> {
+    let bytes = serde_json::to_vec_pretty(value)
+        .map_err(|_| failure("cannot encode output file"))?;
 
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("output file exceeds size limit"));
     }
 
     let mut options = OpenOptions::new();
+
     options.write(true).create_new(true);
 
     #[cfg(unix)]
@@ -98,13 +115,15 @@ pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
         options.mode(0o600);
     }
 
-    let mut file = options
-        .open(path)
-        .map_err(|error| failure(format!("cannot create output file: {error}")))?;
+    let mut file = options.open(path).map_err(|error| {
+        failure(format!("cannot create output file: {error}"))
+    })?;
 
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
-        .map_err(|error| failure(format!("cannot synchronize output: {error}")))?;
+        .map_err(|error| {
+            failure(format!("cannot synchronize output: {error}"))
+        })?;
 
     #[cfg(unix)]
     {
@@ -115,7 +134,11 @@ pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
 
         File::open(parent)
             .and_then(|directory| directory.sync_all())
-            .map_err(|error| failure(format!("cannot synchronize output directory: {error}")))?;
+            .map_err(|error| {
+                failure(format!(
+                    "cannot synchronize output directory: {error}"
+                ))
+            })?;
     }
 
     Ok(())
