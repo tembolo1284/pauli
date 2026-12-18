@@ -8,14 +8,10 @@ use pauli_submit::plan::PlanMode;
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> =
-        std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
 
     if args.len() != 4 {
-        return Err(
-            "expected CLAIM_DIR LOCK_DIR PORTFOLIO_ID offline|live"
-                .into(),
-        );
+        return Err("expected CLAIM_DIR LOCK_DIR PORTFOLIO_ID offline|live".into());
     }
 
     let mode = match args[3].as_str() {
@@ -26,35 +22,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => return Err("mode must be offline or live".into()),
     };
 
-    let lease = PortfolioLease::acquire(
-        &args[1],
-        &args[2],
-    )?;
+    let lease = PortfolioLease::acquire(&args[1], &args[2])?;
 
-    let report = inspect_portfolio(
-        &args[0],
-        &lease,
-        mode,
-    )?;
+    let report = inspect_portfolio(&args[0], &lease, mode)?;
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&report)?
-    );
+    println!("{}", serde_json::to_string_pretty(&report)?);
 
-    println!(
-        "Local portfolio clear: {}",
-        report.is_clear()
-    );
+    println!("Local portfolio clear: {}", report.is_clear());
 
-    println!(
-        "Offline diagnostic only; no venue checks or trading authorization."
-    );
+    println!("Offline diagnostic only; no venue checks or trading authorization.");
 
     if !report.is_clear() {
-        return Err(
-            "portfolio has unresolved local evidence".into(),
-        );
+        return Err("portfolio has unresolved local evidence".into());
     }
 
     Ok(())

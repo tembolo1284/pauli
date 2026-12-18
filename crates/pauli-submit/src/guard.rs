@@ -68,6 +68,7 @@ impl SendPermit {
             {
                 SubmissionOutcome::Uncertain(UncertainReason::IdentityMismatch)
             }
+
             outcome => outcome,
         };
 
@@ -79,10 +80,12 @@ impl SendPermit {
                 "product_id": order.product_id,
                 "side": "BUY"
             }),
+
             SubmissionOutcome::Declined(decline) => json!({
                 "kind": "declined",
                 "code": decline.code
             }),
+
             SubmissionOutcome::Uncertain(reason) => json!({
                 "kind": "uncertain",
                 "reason": format!("{reason:?}")
@@ -145,6 +148,28 @@ pub fn claim_once(
     ]))?;
 
     let attempt_path = directory.join(format!("{scope}.attempt.json"));
+
+    // A missing claim must not allow reuse when its siblings survive.
+    for extension in [
+        "started.json",
+        "outcome.json",
+        "cancel-intent.json",
+        "cancel-outcome.json",
+        "terminal",
+        "completion.json",
+    ] {
+        match fs::symlink_metadata(attempt_path.with_extension(extension)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+
+            Err(error) => {
+                return Err(failure(format!("cannot inspect attempt sibling: {error}")));
+            }
+
+            Ok(_) => {
+                return Err(failure("existing attempt sibling blocks a new claim"));
+            }
+        }
+    }
 
     write_new(
         &attempt_path,

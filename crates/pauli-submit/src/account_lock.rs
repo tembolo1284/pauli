@@ -14,9 +14,14 @@ use crate::{SubmitError, failure, hash_value};
 #[derive(Debug)]
 pub struct PortfolioLease {
     _file: File,
+    portfolio_id: String,
 }
 
 impl PortfolioLease {
+    pub fn portfolio_id(&self) -> &str {
+        &self.portfolio_id
+    }
+
     pub fn acquire(directory: impl AsRef<Path>, portfolio_id: &str) -> Result<Self, SubmitError> {
         let directory = directory.as_ref();
 
@@ -29,9 +34,11 @@ impl PortfolioLease {
         }
 
         let scope = hash_value(&json!(["coinbase-spot", portfolio_id]))?;
+
         let path = directory.join(format!("{scope}.lock"));
 
         let mut options = OpenOptions::new();
+
         options.read(true).write(true).create(true).truncate(false);
 
         #[cfg(unix)]
@@ -55,6 +62,9 @@ impl PortfolioLease {
             .and_then(|parent| parent.sync_all())
             .map_err(|error| failure(format!("cannot synchronize lock directory: {error}")))?;
 
-        Ok(Self { _file: file })
+        Ok(Self {
+            _file: file,
+            portfolio_id: portfolio_id.to_owned(),
+        })
     }
 }

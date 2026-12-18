@@ -47,9 +47,7 @@ impl PortfolioReport {
     pub fn is_clear(&self) -> bool {
         self.attempts
             .iter()
-            .all(|attempt| {
-                attempt.admission != AdmissionState::Blocked
-            })
+            .all(|attempt| attempt.admission != AdmissionState::Blocked)
     }
 }
 
@@ -65,14 +63,9 @@ pub fn inspect_portfolio(
 
     let mut scopes = BTreeMap::<String, BTreeSet<String>>::new();
 
-    for (index, entry) in fs::read_dir(directory)
-        .map_err(convert)?
-        .enumerate()
-    {
+    for (index, entry) in fs::read_dir(directory).map_err(convert)?.enumerate() {
         if index >= MAX_ENTRIES {
-            return Err(failure(
-                "claim directory entry limit exceeded",
-            ));
+            return Err(failure("claim directory entry limit exceeded"));
         }
 
         let entry = entry.map_err(convert)?;
@@ -82,20 +75,16 @@ pub fn inspect_portfolio(
             .to_str()
             .ok_or_else(|| failure("non-UTF-8 directory entry"))?;
 
-        let Some((scope, suffix)) = name.split_once(".attempt.")
-        else {
+        let Some((scope, suffix)) = name.split_once(".attempt.") else {
             continue;
         };
 
         if scope.len() != 64
-            || !scope.bytes().all(|b| {
-                b.is_ascii_digit()
-                    || (b'a'..=b'f').contains(&b)
-            })
+            || !scope
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
-            return Err(failure(
-                "invalid attempt artifact filename",
-            ));
+            return Err(failure("invalid attempt artifact filename"));
         }
 
         let kind = entry.file_type().map_err(convert)?;
@@ -114,9 +103,7 @@ pub fn inspect_portfolio(
         };
 
         if !valid {
-            return Err(failure(format!(
-                "invalid attempt artifact: {name}"
-            )));
+            return Err(failure(format!("invalid attempt artifact: {name}")));
         }
 
         scopes
@@ -125,9 +112,7 @@ pub fn inspect_portfolio(
             .insert(suffix.to_owned());
 
         if scopes.len() > MAX_ATTEMPTS {
-            return Err(failure(
-                "attempt inspection limit exceeded",
-            ));
+            return Err(failure("attempt inspection limit exceeded"));
         }
     }
 
@@ -136,13 +121,10 @@ pub fn inspect_portfolio(
 
     for (scope, files) in scopes {
         if !files.contains("json") {
-            return Err(failure(format!(
-                "orphan attempt evidence: {scope}"
-            )));
+            return Err(failure(format!("orphan attempt evidence: {scope}")));
         }
 
-        let path =
-            directory.join(format!("{scope}.attempt.json"));
+        let path = directory.join(format!("{scope}.attempt.json"));
 
         let inspection = inspect_attempt(&path)?;
 
@@ -159,55 +141,43 @@ pub fn inspect_portfolio(
         .iter()
         .any(|suffix| files.contains(*suffix));
 
-        let (admission, reason) =
-            if inspection.mode != mode {
-                (
+        let (admission, reason) = if inspection.mode != mode {
+            (
+                AdmissionState::Blocked,
+                "execution mode mismatch".to_owned(),
+            )
+        } else if inspection.state == AttemptState::NotSentThisRunRecorded
+            && inspection.started_at_ms.is_none()
+            && !extra
+        {
+            (
+                AdmissionState::CleanNoSend,
+                "durable no-send without send marker".to_owned(),
+            )
+        } else if inspection.state == AttemptState::AcceptedRecorded {
+            let accepted = AcceptedClaim::load(&path)?;
+
+            if !venue_ids.insert(accepted.venue_order_id().to_owned()) {
+                return Err(failure("duplicate venue order ID in saved claims"));
+            }
+
+            match recover_completion(&accepted) {
+                Ok(_) => (
+                    AdmissionState::Completed,
+                    "verified durable execution completion".to_owned(),
+                ),
+
+                Err(error) => (
                     AdmissionState::Blocked,
-                    "execution mode mismatch".to_owned(),
-                )
-            } else if inspection.state
-                == AttemptState::NotSentThisRunRecorded
-                && inspection.started_at_ms.is_none()
-                && !extra
-            {
-                (
-                    AdmissionState::CleanNoSend,
-                    "durable no-send without send marker".to_owned(),
-                )
-            } else if inspection.state
-                == AttemptState::AcceptedRecorded
-            {
-                let accepted = AcceptedClaim::load(&path)?;
-
-                if !venue_ids.insert(
-                    accepted.venue_order_id().to_owned(),
-                ) {
-                    return Err(failure(
-                        "duplicate venue order ID in saved claims",
-                    ));
-                }
-
-                match recover_completion(&accepted) {
-                    Ok(_) => (
-                        AdmissionState::Completed,
-                        "verified durable execution completion"
-                            .to_owned(),
-                    ),
-
-                    Err(error) => (
-                        AdmissionState::Blocked,
-                        format!(
-                            "completion not verified: {error}"
-                        ),
-                    ),
-                }
-            } else {
-                (
-                    AdmissionState::Blocked,
-                    "attempt requires reconciliation or manual review"
-                        .to_owned(),
-                )
-            };
+                    format!("completion not verified: {error}"),
+                ),
+            }
+        } else {
+            (
+                AdmissionState::Blocked,
+                "attempt requires reconciliation or manual review".to_owned(),
+            )
+        };
 
         attempts.push(PortfolioAttempt {
             path,
@@ -248,12 +218,9 @@ pub(crate) fn check_claimed_attempt(
 ) -> Result<(), SubmitError> {
     if !matches!(
         expected,
-        AttemptState::ClaimOnly
-            | AttemptState::SendStartedOutcomeMissing
+        AttemptState::ClaimOnly | AttemptState::SendStartedOutcomeMissing
     ) {
-        return Err(failure(
-            "invalid current invocation phase",
-        ));
+        return Err(failure("invalid current invocation phase"));
     }
 
     check(directory, lease, approved, Some(expected))
@@ -268,13 +235,10 @@ fn check(
     let plan = approved.plan();
 
     if plan.portfolio_id() != lease.portfolio_id() {
-        return Err(failure(
-            "portfolio lease does not match approval",
-        ));
+        return Err(failure("portfolio lease does not match approval"));
     }
 
-    let report =
-        inspect_portfolio(directory, lease, plan.mode())?;
+    let report = inspect_portfolio(directory, lease, plan.mode())?;
 
     let mut current_found = false;
 
@@ -284,21 +248,16 @@ fn check(
                 || attempt.plan_digest != plan.digest()
                 || attempt.extra_evidence
             {
-                return Err(failure(
-                    "existing client-order-ID claim blocks admission",
-                ));
+                return Err(failure("existing client-order-ID claim blocks admission"));
             }
 
             // Also compare the exact stored operator approval.
             let saved = crate::read_json(&attempt.path)?;
 
-            let expected =
-                serde_json::to_value(approved).map_err(convert)?;
+            let expected = serde_json::to_value(approved).map_err(convert)?;
 
             if saved["approved_plan"] != expected {
-                return Err(failure(
-                    "current claim approval differs",
-                ));
+                return Err(failure("current claim approval differs"));
             }
 
             current_found = true;
@@ -311,17 +270,13 @@ fn check(
     }
 
     if current.is_some() && !current_found {
-        return Err(failure(
-            "current invocation claim is missing",
-        ));
+        return Err(failure("current invocation claim is missing"));
     }
 
     Ok(())
 }
 
-fn convert(
-    error: impl std::fmt::Display,
-) -> SubmitError {
+fn convert(error: impl std::fmt::Display) -> SubmitError {
     failure(error.to_string())
 }
 
@@ -354,10 +309,8 @@ mod tests {
 
         let _cleanup = Cleanup(root.clone());
 
-        let record: Value = serde_json::from_str(
-            include_str!("../fixtures/preview-record.json"),
-        )
-        .unwrap();
+        let record: Value =
+            serde_json::from_str(include_str!("../fixtures/preview-record.json")).unwrap();
 
         let preview = root.join("preview.json");
 
@@ -371,61 +324,25 @@ mod tests {
         )
         .unwrap();
 
-        let draft = PlanDraft::from_preview_evidence(
-            preview,
-            PlanMode::OfflineOnly,
-            2_000,
-            10_000,
-            5_000,
-        )
-        .unwrap();
+        let draft =
+            PlanDraft::from_preview_evidence(preview, PlanMode::OfflineOnly, 2_000, 10_000, 5_000)
+                .unwrap();
 
         let confirmation = draft.confirmation_text();
 
-        let approved = ApprovedPlan::approve(
-            draft,
-            "test-operator",
-            &confirmation,
-            2_100,
-        )
-        .unwrap();
+        let approved = ApprovedPlan::approve(draft, "test-operator", &confirmation, 2_100).unwrap();
 
-        let lease = PortfolioLease::acquire(
-            &root,
-            approved.plan().portfolio_id(),
-        )
-        .unwrap();
+        let lease = PortfolioLease::acquire(&root, approved.plan().portfolio_id()).unwrap();
 
         check_new_attempt(&root, &lease, &approved).unwrap();
 
-        assert!(
-            check_claimed_attempt(
-                &root,
-                &lease,
-                &approved,
-                AttemptState::ClaimOnly,
-            )
-            .is_err()
-        );
+        assert!(check_claimed_attempt(&root, &lease, &approved, AttemptState::ClaimOnly,).is_err());
 
-        let permit = claim_once(
-            &root,
-            approved.clone(),
-            2_200,
-        )
-        .unwrap();
+        let permit = claim_once(&root, approved.clone(), 2_200).unwrap();
 
-        check_claimed_attempt(
-            &root,
-            &lease,
-            &approved,
-            AttemptState::ClaimOnly,
-        )
-        .unwrap();
+        check_claimed_attempt(&root, &lease, &approved, AttemptState::ClaimOnly).unwrap();
 
-        assert!(
-            check_new_attempt(&root, &lease, &approved).is_err()
-        );
+        assert!(check_new_attempt(&root, &lease, &approved).is_err());
 
         permit.mark_send_started(2_300).unwrap();
 
@@ -437,31 +354,14 @@ mod tests {
         )
         .unwrap();
 
-        assert!(
-            check_claimed_attempt(
-                &root,
-                &lease,
-                &approved,
-                AttemptState::ClaimOnly,
-            )
-            .is_err()
-        );
+        assert!(check_claimed_attempt(&root, &lease, &approved, AttemptState::ClaimOnly,).is_err());
 
-        assert!(
-            check_new_attempt(&root, &lease, &approved).is_err()
-        );
+        assert!(check_new_attempt(&root, &lease, &approved).is_err());
 
         drop((permit, lease));
 
-        let restarted = PortfolioLease::acquire(
-            &root,
-            approved.plan().portfolio_id(),
-        )
-        .unwrap();
+        let restarted = PortfolioLease::acquire(&root, approved.plan().portfolio_id()).unwrap();
 
-        assert!(
-            check_new_attempt(&root, &restarted, &approved)
-                .is_err()
-        );
+        assert!(check_new_attempt(&root, &restarted, &approved).is_err());
     }
 }
