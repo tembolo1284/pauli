@@ -157,6 +157,7 @@ pub fn claim_once(
         "cancel-outcome.json",
         "terminal",
         "completion.json",
+        "resolution.json",
     ] {
         match fs::symlink_metadata(attempt_path.with_extension(extension)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

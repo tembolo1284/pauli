@@ -14,6 +14,7 @@ use std::path::Path;
 use pauli_coinbase::authenticated::OrderPreview;
 use pauli_coinbase::book::TopOfBook;
 use pauli_core::{OrderKind, Side, TimeInForce};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -55,7 +56,9 @@ pub fn save_preview_evidence(
 
     let price = match intent.order().kind() {
         OrderKind::Limit { price } => price,
-        OrderKind::Market => return Err(failure("evidence requires a limit")),
+        OrderKind::Market => {
+            return Err(failure("evidence requires a limit"));
+        }
     };
 
     let payload = serde_json::to_value(prepared.payload())
@@ -84,12 +87,15 @@ pub fn save_preview_evidence(
     }
 
     let instrument = intent.instrument();
+
     let record = json!({
         "instrument": {
             "instrument_id": instrument.id().as_str(),
             "product_id": instrument.destination_symbol(),
-            "base_increment": instrument.quantity_increment().format_count(1),
-            "price_increment": instrument.price_increment().format_count(1),
+            "base_increment": instrument
+                .quantity_increment().format_count(1),
+            "price_increment": instrument
+                .price_increment().format_count(1),
             "minimum_lots": instrument.minimum_quantity().lots(),
             "quantity_lots": intent.order().quantity().lots(),
             "price_ticks": price.ticks()
@@ -124,6 +130,7 @@ pub fn save_preview_evidence(
     }
 
     let path = path.as_ref();
+
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
 
@@ -164,6 +171,23 @@ pub fn read_preview_evidence(
     path: impl AsRef<Path>,
     expected: IntentFingerprint,
 ) -> Result<Value, IntentError> {
+    let record = read_verified_record(path.as_ref())?;
+
+    if record["intent_fingerprint"].as_str() != Some(expected.to_string().as_str()) {
+        return Err(failure("preview evidence fingerprint mismatch"));
+    }
+
+    Ok(record)
+}
+
+pub(crate) fn read_verified_record(path: &Path) -> Result<Value, IntentError> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| failure(format!("cannot inspect evidence: {error}")))?;
+
+    if !metadata.file_type().is_file() {
+        return Err(failure("preview evidence must be a regular file"));
+    }
+
     let mut bytes = Vec::new();
 
     File::open(path)
@@ -185,10 +209,6 @@ pub fn read_preview_evidence(
 
     if record_hash(&envelope.record)? != envelope.sha256 {
         return Err(failure("preview evidence checksum mismatch"));
-    }
-
-    if envelope.record["intent_fingerprint"].as_str() != Some(expected.to_string().as_str()) {
-        return Err(failure("preview evidence fingerprint mismatch"));
     }
 
     Ok(envelope.record)

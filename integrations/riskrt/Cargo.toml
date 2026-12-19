@@ -1,0 +1,26 @@
+[package]
+name = "pauli-riskrt-demo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Synthetic offline Pauli preview to riskrt reservation demonstration"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+pauli-core = { path = "../../crates/pauli-core" }
+pauli-intent = { path = "../../crates/pauli-intent" }
+pauli-coinbase = { path = "../../crates/pauli-coinbase" }
+
+riskrt-crypto = { path = "../../../riskrt/crates/riskrt-crypto" }
+riskrt-pauli = { path = "../../../riskrt/integrations/pauli" }
+
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

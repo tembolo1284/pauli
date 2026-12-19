@@ -15,6 +15,7 @@ pub mod guard;
 pub mod inspection;
 pub mod monitor;
 pub mod plan;
+pub mod resolution;
 pub mod settlement;
 pub mod transport;
 
@@ -97,6 +98,7 @@ pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+
         options.mode(0o600);
     }
 

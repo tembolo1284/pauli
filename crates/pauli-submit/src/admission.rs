@@ -97,7 +97,8 @@ pub fn inspect_portfolio(
             | "outcome.json"
             | "cancel-intent.json"
             | "cancel-outcome.json"
-            | "completion.json" => kind.is_file(),
+            | "completion.json"
+            | "resolution.json" => kind.is_file(),
 
             _ => false,
         };
@@ -135,6 +136,7 @@ pub fn inspect_portfolio(
         let extra = [
             "terminal",
             "completion.json",
+            "resolution.json",
             "cancel-intent.json",
             "cancel-outcome.json",
         ]
@@ -154,7 +156,9 @@ pub fn inspect_portfolio(
                 AdmissionState::CleanNoSend,
                 "durable no-send without send marker".to_owned(),
             )
-        } else if inspection.state == AttemptState::AcceptedRecorded {
+        } else if inspection.state == AttemptState::AcceptedRecorded
+            || files.contains("resolution.json")
+        {
             let accepted = AcceptedClaim::load(&path)?;
 
             if !venue_ids.insert(accepted.venue_order_id().to_owned()) {
@@ -286,7 +290,6 @@ mod tests {
 
     use crate::guard::claim_once;
     use crate::plan::PlanDraft;
-
     use serde_json::{Value, json};
 
     #[test]
@@ -342,7 +345,7 @@ mod tests {
 
         check_claimed_attempt(&root, &lease, &approved, AttemptState::ClaimOnly).unwrap();
 
-        assert!(check_new_attempt(&root, &lease, &approved).is_err());
+        assert!(check_new_attempt(&root, &lease, &approved,).is_err());
 
         permit.mark_send_started(2_300).unwrap();
 
@@ -356,12 +359,12 @@ mod tests {
 
         assert!(check_claimed_attempt(&root, &lease, &approved, AttemptState::ClaimOnly,).is_err());
 
-        assert!(check_new_attempt(&root, &lease, &approved).is_err());
+        assert!(check_new_attempt(&root, &lease, &approved,).is_err());
 
         drop((permit, lease));
 
         let restarted = PortfolioLease::acquire(&root, approved.plan().portfolio_id()).unwrap();
 
-        assert!(check_new_attempt(&root, &restarted, &approved).is_err());
+        assert!(check_new_attempt(&root, &restarted, &approved,).is_err());
     }
 }

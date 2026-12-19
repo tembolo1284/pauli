@@ -4,6 +4,7 @@
 //! Risk approval authentication and balance reservations remain separate.
 
 pub mod approval;
+pub mod budget;
 pub mod collection;
 pub mod context;
 pub mod decimal;
@@ -13,6 +14,7 @@ pub mod intent;
 pub mod market;
 pub mod preflight;
 pub mod preparation;
+pub mod preview_intent;
 
 use std::error::Error;
 use std::fmt;
