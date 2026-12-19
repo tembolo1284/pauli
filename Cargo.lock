@@ -655,6 +655,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pauli-planck"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "pauli-core",
+ "pauli-submit",
+ "planck-wire",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pauli-reconcile"
 version = "0.1.0"
 dependencies = [
@@ -716,6 +729,10 @@ dependencies = [
  "der",
  "spki",
 ]
+
+[[package]]
+name = "planck-wire"
+version = "0.4.0"
 
 [[package]]
 name = "potential_utf"

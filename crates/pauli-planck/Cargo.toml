@@ -1,0 +1,21 @@
+[package]
+name = "pauli-planck"
+description = "Planck paper execution adapter for Pauli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+pauli-core = { path = "../pauli-core" }
+pauli-submit = { path = "../pauli-submit", default-features = false }
+
+planck-wire = { path = "../../../../cpp-workspace/planck/rust/planck-wire", version = "0.4.0" }
+
+fs2 = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true
