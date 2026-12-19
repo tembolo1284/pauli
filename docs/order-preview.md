@@ -1,121 +1,103 @@
-# Order preview and cash-budget sizing
+# Order preview, cash budgets and risk handoff
 
-Pauli's preview path evaluates a proposed order without
-creating an order or reserving real funds.
+## Purpose
 
-The read-only client permits only the preview POST endpoint
-and rejects credentials with Trade or Transfer permission.
+Pauli prepares, previews and executes immutable order
+intents subject to explicitly established limits.
 
-The initial pilot is a single USD spot buy. It uses a
-base-sized, post-only GTC limit order.
+The read-only preview path never creates orders or
+reserves actual funds.
 
-This is an execution demonstration, not a trading strategy.
+The initial pilot supports a single USD spot buy using
+a base-sized, post-only GTC limit order.
 
-## Cash budget
+Multi-leg execution and derivatives remain separate
+future milestones.
 
-The budget option supports BTC-USD, ETH-USD and SOL-USD.
+## Cash-budget sizing
 
-The amount includes a modeled fee reserve and is capped
+Supported pilot products:
+
+- BTC-USD
+- ETH-USD
+- SOL-USD
+
+The budget includes a modeled fee reserve and is capped
 locally at USD 25.00.
 
-Whole base lots are computed using the live product
-increments and a passive limit price.
+All sizing uses checked fixed-point arithmetic.
 
-The arithmetic is fixed-point, with no floating-point sizing:
+The sizing algorithm:
 
-1. Compute the largest whole quantity whose limit notional
-   fits the conservative cap.
-2. Round its notional upward to cents.
-3. Apply the configured 100-basis-point buffer and round
-   upward to cents.
-4. Require that this modeled reservation fits both the
-   budget and the available quote balance.
+1. Establish the product's base and price increments.
+2. Select a passive limit price.
+3. Calculate the largest affordable whole-lot quantity.
+4. Round the limit notional upward to USD cents.
+5. Apply the configured fee buffer.
+6. Round the cash reservation upward to USD cents.
+7. Verify that the modeled reservation fits the budget
+   and available balance.
 
-For fictional BTC at USD 100,000 and a base increment of
-0.00000001 BTC:
+The current pilot fee buffer is 100 basis points.
+
+Example using fictional BTC at USD 100,000:
 
 | Parameter | Value |
 |---|---:|
 | Cash budget | 25.00 USD |
+| Base increment | 0.00000001 BTC |
 | Whole lots | 24,750 |
 | Base quantity | 0.00024750 BTC |
 | Limit notional | 24.75 USD |
 | Modeled reservation | 25.00 USD |
 
-This is not a guarantee of actual Coinbase fees or a fill.
+Actual Coinbase commissions may differ from the
+configured fee buffer.
 
-The preview commission estimate must fit the buffer and
-the preview order total must fit the budget.
-
-Missing or malformed amounts prevent a passing result.
-
-The live submission gate has not been changed to enforce
-this cash-budget object.
+The modeled reservation is not a guarantee of actual
+fees, order acceptance or execution.
 
 The preview is not a hard account-level spending cap.
 
-## Local validation
+## Credential policy
 
-From the Pauli root:
+Two independently scoped Ed25519 credentials are used.
 
-```bash
-cargo fmt --all
+Read-only credentials:
 
-cargo check --offline \
-    --workspace \
-    --all-targets \
-    --locked
+- View enabled.
+- Trade disabled.
+- Transfer disabled.
 
-cargo test --offline \
-    -p pauli-intent \
-    --locked \
-    --test budget \
-    --test preview_intent
+Trading credentials:
 
-cargo test --offline \
-    --workspace \
-    --locked
+- View enabled.
+- Trade enabled.
+- Transfer disabled.
 
-cargo clippy --offline \
-    --workspace \
-    --all-targets \
-    --locked \
-    -- -D warnings
-```
+Both credentials must target the same portfolio.
 
-Feature-specific validation:
+Credentials belong exclusively in local configuration.
+
+The `.env_dev` file must not be tracked by Git.
+
+Before creating replacement credentials:
 
 ```bash
-cargo check --offline \
-    -p pauli-submit \
-    --all-targets \
-    --features live-trading \
-    --locked
-
-cargo test --offline \
-    -p pauli-submit \
-    --features live-trading \
-    --locked
-
-cargo clippy --offline \
-    -p pauli-submit \
-    --all-targets \
-    --features live-trading \
-    --locked \
-    -- -D warnings
+git check-ignore -v .env_dev
+git ls-files -- .env_dev
 ```
 
-None of these commands runs an order-submission example.
+The second command must return no tracked files.
 
-## Read-only venue preview
+Previously exposed credentials must be revoked.
 
-If any previously shared archive contained credentials,
-rotate those keys before using them again.
+Offline integration, unit tests and synthetic
+execution demonstrations require no credentials.
 
-Do not put credentials or unredacted live evidence in
-archives shared outside the local environment.
+## Read-only preview
 
-When ready to make an authenticated read-only preview:
+Example:
 
 ```bash
 mkdir -p artifacts/previews
@@ -131,102 +113,299 @@ cargo run --offline --locked \
     "$PREVIEW_FILE"
 ```
 
-Cargo's offline flag controls dependency fetching, not
-the example's network requests.
+Cargo's offline flag controls dependency fetching.
+The example itself uses authenticated read-only
+Coinbase requests.
 
-This example fetches market and account evidence and
-requests a Coinbase preview.
+No order submission request is made.
 
-It never submits an order.
-
-The existing explicit-lots syntax remains supported:
+The original explicit-lots syntax remains supported:
 
 ```text
 ENV_FILE PRODUCT LOTS NEW_EVIDENCE_PATH
 ```
 
-The separate local preflight example may optionally use
---venue-preview to retain venue feedback after an
+The separate local preflight example may optionally
+request venue preview feedback following an
 insufficient-balance rejection.
 
-A venue preview never overrides a local rejection.
+Venue feedback never overrides a local rejection.
 
-## Preview request and response
+## Preview acceptance
 
-The preview request retains:
+The supported preview request preserves:
 
+- Portfolio.
 - Product.
 - Side.
-- Portfolio.
-- Base quantity.
+- Quantity.
 - Limit price.
 - Post-only behavior.
 
-The original client order ID is validated and removed
-from the venue preview request.
+The client order ID is validated and removed from the
+venue preview request but retained in local evidence.
 
-Unknown payload fields and unsupported configurations
-are rejected.
+A passing local preview requires:
 
-A passing preview requires:
+- Valid product metadata.
+- Fresh market observations.
+- Consistent portfolio identity.
+- Appropriate credential permissions.
+- Sufficient available balance.
+- Valid product increments and minimum sizes.
+- No explicit venue errors.
+- No venue warnings.
+- A nonempty venue preview ID.
+- Budget-compatible estimated economics when budget
+  mode is selected.
 
-- A successful local preflight.
-- Empty venue error and warning arrays.
-- A nonempty preview ID.
-- Successful modeled budget checks, when budget mode
-  is selected.
+Unknown error and warning codes remain visible.
 
-Unknown venue errors and warnings remain visible.
+Missing or malformed fee estimates prevent budget
+approval.
 
-Commission and order totals are destination estimates.
-They do not replace durable risk reservation policy.
+A successful preview does not authorize submission.
 
-## Evidence
+## Immutable preview evidence
 
-The saved preview binds:
+Preview evidence binds:
 
-- Original client order ID.
 - Execution proposal and leg.
 - Portfolio identity.
+- Client order ID.
 - Historical instrument increments.
-- Quantity and price.
-- Exact prepared order payload.
+- Whole base lots and price ticks.
+- Exact prepared destination payload.
 - Intent fingerprint.
-- Market observation.
-- Selected preview response fields.
+- Market observations.
+- Selected venue preview response fields.
 
-A PreviewIntent can be reconstructed from verified
-evidence.
+The evidence envelope includes a SHA-256 checksum.
 
-Reconstruction verifies:
+The checksum detects modifications. It does not
+authenticate the evidence author.
 
-- Evidence envelope version.
-- Record checksum.
-- Historical instrument units.
-- Regenerated Coinbase payload.
-- Recalculated intent fingerprint.
+PreviewIntent reconstructs the original order and
+checks the regenerated payload and intent fingerprint.
 
-Reconstruction alone does not establish a passing
-preview, freshness or authorization.
+Historical reconstruction does not establish current
+freshness, a passing venue preview or execution
+authorization.
 
-Historical evidence may describe unsuccessful or expired
-previews.
+## Operator approval
 
-Do not treat a checksum as a signature.
+The existing Pauli operator approval remains bound
+to the exact immutable plan digest.
 
-Existing live freshness and approval gates remain
-mandatory.
+Plans have an explicit mode:
 
-## Offline riskrt boundary
+- OfflineOnly
+- SupervisedLive
 
-The standalone demonstration requires a sibling
-riskrt checkout containing:
+Approval is time-limited.
 
-- riskrt-crypto
-- riskrt-pauli
+A local operator approval is not an authenticated
+riskrt decision.
 
-The integration is independent of Pauli's main
-submission workspace.
+## Standalone riskrt integration
+
+The standalone integration lives under:
+
+```text
+integrations/riskrt/
+```
+
+It requires a sibling riskrt repository containing:
+
+- crates/riskrt-crypto
+- integrations/pauli
+
+It maintains an independent Cargo workspace and
+lockfile.
+
+Its pauli-submit dependency does not enable the
+live-trading feature.
+
+The existing synthetic reservation demonstration
+can be run using:
+
+```bash
+RUN_DIR=$(mktemp -d)
+
+cargo run --offline --locked \
+    --manifest-path integrations/riskrt/Cargo.toml -- \
+    "$RUN_DIR/riskrt-demo"
+```
+
+The demonstration creates fictional preview evidence,
+reserves modeled cash, restarts, consumes the approval,
+verifies the prepared payload and recovers again.
+
+Never reuse a synthetic risk journal for live
+execution.
+
+## Reservation-to-execution handoff
+
+The offline handoff coordinates:
+
+- A portfolio execution lease.
+- A durable riskrt reviewer.
+- A verified immutable preview intent.
+- An operator-approved Pauli plan.
+- A matching reserved risk approval.
+- Pauli's one-send execution permit.
+- A simulated submission transport.
+
+The coordinator verifies:
+
+1. The plan is OfflineOnly.
+2. The transport mode is Simulator.
+3. The operator approval remains valid.
+4. The complete approved preview matches the
+   reconstructed preview record.
+5. Portfolio identities match.
+6. Risk approval identity and intent fingerprint match.
+7. Proposal, leg and client order ID match.
+8. The normalized risk order matches the intent.
+9. The risk approval is still Reserved.
+10. The operator plan expires no later than the
+    risk approval.
+11. The modeled cash reservation and preview fee
+    estimates satisfy the pilot policy.
+12. Pauli admission and the supplied final validator
+    approve the attempt.
+
+Only after these checks does the handoff:
+
+1. Persist the Pauli one-send claim.
+2. Durably consume the matching risk approval.
+3. Compare the prepared payload with the claimed
+   payload.
+4. Enter Pauli's existing single-attempt execution
+   orchestration.
+
+The existing execution orchestration retains its
+send-start marker, final checks and outcome storage.
+
+An observed response is retained in the execution
+receipt even if saving that response fails.
+
+## Cross-journal failure handling
+
+Pauli and riskrt have different durable records.
+
+The handoff does not provide an atomic distributed
+transaction across these records.
+
+Instead, it uses conservative ordering and preserves
+evidence after failure.
+
+A claim that already exists must not be deleted to
+permit another attempt.
+
+A consumed reservation remains active until a
+separately verified terminal reconciliation.
+
+An interrupted or ambiguous attempt never authorizes
+automatic resubmission.
+
+## Recovery states
+
+The read-only inspect_handoff operation joins risk
+approval state with Pauli attempt state.
+
+| Riskrt state | Pauli state | Interpretation |
+|---|---|---|
+| Reserved | No matching claim | Not yet handed off; not itself execution authority |
+| Reserved | ClaimOnly | Interrupted before consumption; blocked |
+| Consumed | ClaimOnly | Interrupted before send marker; blocked |
+| Consumed | SendStartedOutcomeMissing | Transmission uncertain; blocked |
+| Consumed | UncertainRecorded | Reconcile by client order ID; blocked |
+| Consumed | AcceptedRecorded | Monitor and establish terminal status |
+
+Unreadable or inconsistent records require review.
+
+The recovery view is informational.
+
+It does not grant permission to retry, create a new
+claim, or release a reservation.
+
+Pauli portfolio clearance alone is insufficient to
+establish that riskrt has released its reservation.
+
+Both execution and risk ownership must be considered.
+
+## Terminal reconciliation
+
+A successful submission is not a confirmed fill.
+
+A cancellation acknowledgment is not confirmation
+that an order has been cancelled.
+
+Fills may race with cancellation.
+
+A consumed risk approval must remain reserved until
+verified terminal evidence and a sufficiently recent
+reconciled portfolio snapshot support release.
+
+The current handoff does not invoke riskrt terminal
+reconciliation automatically.
+
+The supervised execution guide remains authoritative
+for monitoring, cancellation, reconciliation and
+completion evidence.
+
+## Workspace validation
+
+From the Pauli repository root:
+
+```bash
+cargo fmt --all
+
+cargo check --offline \
+    --workspace \
+    --all-targets \
+    --locked
+
+cargo test --offline \
+    --workspace \
+    --locked
+
+cargo clippy --offline \
+    --workspace \
+    --all-targets \
+    --locked \
+    -- -D warnings
+```
+
+Live-feature compilation and testing:
+
+```bash
+cargo check --offline \
+    -p pauli-submit \
+    --all-targets \
+    --features live-trading \
+    --locked
+
+cargo test --offline \
+    -p pauli-submit \
+    --features live-trading \
+    --locked
+
+cargo clippy --offline \
+    -p pauli-submit \
+    --all-targets \
+    --features live-trading \
+    --locked \
+    -- -D warnings
+```
+
+These commands do not execute the live submission
+example.
+
+## Integration validation
+
+Format and update the standalone integration lockfile:
 
 ```bash
 cargo fmt \
@@ -237,84 +416,54 @@ cargo check --offline \
     --all-targets
 ```
 
-The first check creates the standalone lockfile if it
-does not already exist.
-
-Dependencies must be present in the local Cargo cache.
-
-Run the demonstration:
+Run the handoff tests:
 
 ```bash
-RUN_DIR=$(mktemp -d)
-
-cargo run --offline --locked \
-    --manifest-path integrations/riskrt/Cargo.toml -- \
-    "$RUN_DIR/riskrt-demo"
+cargo test --offline --locked \
+    --manifest-path integrations/riskrt/Cargo.toml \
+    --test handoff \
+    -- --nocapture
 ```
 
-The program:
-
-1. Creates fictional market and portfolio data.
-2. Calculates a USD-budget-sized order.
-3. Creates and verifies fictional preview evidence.
-4. Reconstructs the exact execution intent.
-5. Durably reserves modeled portfolio resources in riskrt.
-6. Restarts and recovers the reservation.
-7. Consumes the approval exactly once.
-8. Verifies that the prepared payload matches the preview.
-9. Restarts again.
-10. Confirms the consumed reservation remains active.
-
-Run lint validation:
+Run full integration validation:
 
 ```bash
+cargo test --offline --locked \
+    --manifest-path integrations/riskrt/Cargo.toml
+
 cargo clippy --offline --locked \
     --manifest-path integrations/riskrt/Cargo.toml \
     --all-targets \
     -- -D warnings
 ```
 
-No actual funds are reserved.
+The integration tests use deterministic fictional
+market observations, risk snapshots and transport
+responses.
 
-No credentials are read.
+The fixture validator does not authenticate live
+market or account data.
 
-No order is transmitted.
+The handoff currently verifies PlanDraft's serialized
+evidence_record field. Changes to this schema must
+remain compatible or be rejected.
 
-Never reuse a synthetic risk journal for live execution.
+## Remaining live-execution work
 
-## Operational boundary
+The production integration must establish:
 
-The supervised execution guide remains authoritative for:
+- Authenticated current portfolio evidence.
+- Complete and reconciled risk snapshot collection.
+- Exclusive ownership across risk and execution.
+- Durable risk reservation before submission.
+- Risk-aware final checks.
+- Exact risk approval consumption.
+- Conservative recovery of cross-journal failures.
+- Verified terminal release.
 
-- Durable one-send claims.
-- Expiring operator approval.
-- Final live checks.
-- Ambiguous submission recovery by client order ID.
-- Order monitoring.
-- Supervised cancellation.
-- Terminal reconciliation.
-- Admission of subsequent orders.
+The existing live adapter is unchanged by this
+offline integration.
 
-Never automatically resubmit an uncertain order.
-
-Never delete a claim to enable another attempt.
-
-Never interpret an accepted submission as a confirmed
-fill.
-
-Never interpret a cancellation acknowledgment as
-confirmed cancellation.
-
-## Next milestone
-
-Bind an actual durable riskrt reservation to the live
-submission gate.
-
-Define failure, consumption and terminal release
-semantics.
-
-Validate the entire path offline before enabling a
-supervised pilot.
-
-Preview and local supervised authorization do not
-establish authenticated live riskrt integration.
+Do not interpret synthetic handoff success as
+authenticated live riskrt integration or
+authorization to submit an order.

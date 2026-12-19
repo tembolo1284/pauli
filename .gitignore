@@ -9,6 +9,7 @@ _env
 !.env.example
 /config/local.toml
 /secrets/
+target/
 
 # Runtime data
 /artifacts/

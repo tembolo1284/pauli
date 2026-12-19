@@ -655,15 +655,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "pauli-reconcile"
+version = "0.1.0"
+dependencies = [
+ "pauli-coinbase",
+ "pauli-core",
+]
+
+[[package]]
+name = "pauli-recovery"
+version = "0.1.0"
+dependencies = [
+ "pauli-coinbase",
+ "pauli-core",
+ "pauli-reconcile",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pauli-riskrt-demo"
 version = "0.1.0"
 dependencies = [
  "pauli-coinbase",
  "pauli-core",
  "pauli-intent",
+ "pauli-submit",
  "riskrt-crypto",
  "riskrt-pauli",
  "serde_json",
+]
+
+[[package]]
+name = "pauli-submit"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "pauli-coinbase",
+ "pauli-core",
+ "pauli-intent",
+ "pauli-reconcile",
+ "pauli-recovery",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

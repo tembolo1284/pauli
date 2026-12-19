@@ -14,6 +14,8 @@ pauli-core = { path = "../../crates/pauli-core" }
 pauli-intent = { path = "../../crates/pauli-intent" }
 pauli-coinbase = { path = "../../crates/pauli-coinbase" }
 
+pauli-submit = { path = "../../crates/pauli-submit", default-features = false }
+
 riskrt-crypto = { path = "../../../riskrt/crates/riskrt-crypto" }
 riskrt-pauli = { path = "../../../riskrt/integrations/pauli" }
 
