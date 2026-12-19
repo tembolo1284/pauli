@@ -9,6 +9,7 @@
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroU64;
+
 pub mod codec;
 pub mod coordinator;
 pub mod execution;
@@ -17,6 +18,7 @@ pub mod journal;
 pub mod lifecycle;
 pub mod manager;
 pub mod replay;
+pub mod venue;
 
 /// Maximum length of an internal client order identifier.
 ///
@@ -51,15 +53,19 @@ impl fmt::Display for ValidationError {
             Self::EmptyIdentifier { field } => {
                 write!(f, "{field} must not be empty")
             }
+
             Self::IdentifierTooLong { field, max, actual } => {
                 write!(f, "{field} exceeds its maximum length: {actual} > {max}")
             }
+
             Self::InvalidIdentifierCharacter { field, index } => {
                 write!(f, "{field} contains an invalid byte at index {index}")
             }
+
             Self::ZeroQuantity => {
                 write!(f, "quantity must be greater than zero")
             }
+
             Self::ZeroPrice => {
                 write!(f, "limit price must be greater than zero")
             }

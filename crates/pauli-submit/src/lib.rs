@@ -18,6 +18,7 @@ pub mod plan;
 pub mod resolution;
 pub mod settlement;
 pub mod transport;
+pub mod venue;
 
 #[cfg(feature = "live-trading")]
 pub mod live;
