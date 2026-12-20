@@ -1,0 +1,46 @@
+{
+  "intent_fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "proposal_id": "fictional-pilot-proposal",
+  "leg_id": "spot-leg",
+  "recorded_at_ms": 1000,
+  "local_preflight_passed": true,
+  "order_payload": {
+    "client_order_id": "fictional-pilot-order-1",
+    "product_id": "BTC-USD",
+    "side": "BUY",
+    "retail_portfolio_id": "11111111-1111-1111-1111-111111111111",
+    "order_configuration": {
+      "limit_limit_gtc": {
+        "base_size": "0.02",
+        "limit_price": "99.99",
+        "post_only": true
+      }
+    }
+  },
+  "instrument": {
+    "instrument_id": "CRYPTO:SPOT:BTC:USD",
+    "product_id": "BTC-USD",
+    "base_increment": "0.00000001",
+    "price_increment": "0.01",
+    "minimum_lots": 1,
+    "quantity_lots": 2000000,
+    "price_ticks": 9999
+  },
+  "book": {
+    "product_id": "BTC-USD",
+    "bid_price": "100.00",
+    "ask_price": "100.01",
+    "bid_size": "1",
+    "ask_size": "1",
+    "venue_time_ms": 900,
+    "requested_at_ms": 900,
+    "received_at_ms": 950
+  },
+  "preview": {
+    "preview_id": "fictional-pilot-preview-1",
+    "errs": [],
+    "warning": [],
+    "order_total": "2.0197",
+    "commission_total": "0.0199"
+  }
+}

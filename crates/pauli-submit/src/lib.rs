@@ -1,7 +1,7 @@
 //! Supervised execution planning and submission.
 //!
 //! Live transmission is compiled only with the live-trading feature.
-//! The read-only and simulator workflows remain available by default.
+//! Read-only, simulator and pilot review workflows remain available.
 
 pub mod account_lock;
 pub mod admission;
@@ -14,6 +14,7 @@ pub mod final_checks;
 pub mod guard;
 pub mod inspection;
 pub mod monitor;
+pub mod pilot;
 pub mod plan;
 pub mod resolution;
 pub mod settlement;
@@ -109,7 +110,7 @@ pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
 
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
-        .map_err(|error| failure(format!("cannot synchronize output: {error}")))?;
+        .map_err(|error| failure(format!("cannot synchronize output file: {error}")))?;
 
     #[cfg(unix)]
     {
