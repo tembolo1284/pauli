@@ -1,10 +1,10 @@
-//! Planck paper execution foundations.
+//! Planck paper execution adapter.
 //!
 //! Provides exact wire translation, durable identifier mapping,
 //! session recovery, report persistence, order registration,
-//! reconciliation, and limited TCP I/O.
+//! reconciliation, and supervised paper submission.
 //!
-//! No order submission or cancellation transmission is provided.
+//! No Coinbase trading functionality is exposed by this crate.
 
 #![forbid(unsafe_code)]
 
@@ -12,13 +12,17 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
-use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
+use pauli_core::venue::{
+    ExecutionEnvironment, ExecutionScope, VenueId,
+};
 
 pub mod binding;
 pub mod client_ids;
 pub mod framing;
 pub mod order_entry;
 pub mod order_state;
+pub mod paper_claims;
+pub mod paper_plan;
 pub mod reconciliation;
 pub mod registration;
 pub mod report_journal;
@@ -31,11 +35,15 @@ pub use binding::OrderBinding;
 pub use client_ids::ClientIds;
 pub use order_entry::{PlanckAdapter, SymbolBinding};
 pub use order_state::ReconciledOrder;
+pub use paper_claims::{PaperClaims, PaperWriteOutcome};
+pub use paper_plan::{ApprovedPaperPlan, PaperPlan};
 pub use reconciliation::ReconciledBook;
 pub use registration::OrderRegistry;
 pub use report_journal::{RecordedReport, ReportJournal};
 pub use session::{ReportCheckpoint, ReportCursor};
-pub use tcp::{ObservedMessage, TcpSession};
+pub use tcp::{
+    ObservedMessage, PaperSubmissionResult, TcpSession,
+};
 
 #[derive(Debug)]
 pub enum PlanckError {
@@ -62,6 +70,9 @@ pub enum PlanckError {
     JournalCapacity,
     JournalPoisoned,
     IdentifierExhausted,
+    ApprovalExpired,
+    ApprovalMismatch,
+    ClockFailure,
     LoginRefused(planck_wire::LoginRejectReason),
     Wire(planck_wire::WireError),
     Io(io::Error),
@@ -72,7 +83,7 @@ impl fmt::Display for PlanckError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidScope => {
-                write!(f, "expected a Planck paper or simulation scope")
+                write!(f, "invalid Planck execution scope")
             }
             Self::InvalidState(reason) => {
                 write!(f, "invalid Planck state: {reason}")
@@ -99,7 +110,10 @@ impl fmt::Display for PlanckError {
                 )
             }
             Self::ReportConflict { sequence, cause } => {
-                write!(f, "reconciliation failed at report {sequence}: {cause}")
+                write!(
+                    f,
+                    "reconciliation failed at report {sequence}: {cause}"
+                )
             }
             Self::CorruptJournal(reason) => {
                 write!(f, "journal corruption: {reason}")
@@ -112,6 +126,15 @@ impl fmt::Display for PlanckError {
             }
             Self::IdentifierExhausted => {
                 write!(f, "numeric identifier space exhausted")
+            }
+            Self::ApprovalExpired => {
+                write!(f, "paper approval has expired")
+            }
+            Self::ApprovalMismatch => {
+                write!(f, "paper approval does not match exact plan")
+            }
+            Self::ClockFailure => {
+                write!(f, "invalid system clock")
             }
             Self::LoginRefused(reason) => {
                 write!(f, "Planck login refused: {reason:?}")
@@ -157,14 +180,17 @@ impl From<serde_json::Error> for PlanckError {
     }
 }
 
-pub(crate) fn validate_scope(scope: &ExecutionScope) -> Result<(), PlanckError> {
+pub(crate) fn validate_scope(
+    scope: &ExecutionScope,
+) -> Result<(), PlanckError> {
     if !matches!(scope.venue(), VenueId::Planck) {
         return Err(PlanckError::InvalidScope);
     }
 
     if !matches!(
         scope.environment(),
-        ExecutionEnvironment::Paper | ExecutionEnvironment::OfflineSimulation
+        ExecutionEnvironment::Paper
+            | ExecutionEnvironment::OfflineSimulation
     ) {
         return Err(PlanckError::InvalidScope);
     }
