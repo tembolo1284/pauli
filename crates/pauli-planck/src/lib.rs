@@ -1,7 +1,8 @@
 //! Planck paper execution foundations.
 //!
 //! Provides exact wire translation, durable identifier mapping,
-//! session recovery, report persistence, and limited TCP I/O.
+//! session recovery, report persistence, order registration,
+//! reconciliation, and limited TCP I/O.
 //!
 //! No order submission or cancellation transmission is provided.
 
@@ -13,17 +14,25 @@ use std::io;
 
 use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
 
+pub mod binding;
 pub mod client_ids;
 pub mod framing;
 pub mod order_entry;
+pub mod order_state;
+pub mod reconciliation;
+pub mod registration;
 pub mod report_journal;
 pub mod session;
 pub mod tcp;
 
 mod storage;
 
+pub use binding::OrderBinding;
 pub use client_ids::ClientIds;
 pub use order_entry::{PlanckAdapter, SymbolBinding};
+pub use order_state::ReconciledOrder;
+pub use reconciliation::ReconciledBook;
+pub use registration::OrderRegistry;
 pub use report_journal::{RecordedReport, ReportJournal};
 pub use session::{ReportCheckpoint, ReportCursor};
 pub use tcp::{ObservedMessage, TcpSession};
@@ -33,9 +42,22 @@ pub enum PlanckError {
     InvalidScope,
     InvalidState(&'static str),
     IdentityMismatch,
-    ReplayGap { expected: u64, received: u64 },
-    EpochChanged { expected: u64, received: u64 },
-    VenueClientIdAhead { local: u64, venue: u64 },
+    ReplayGap {
+        expected: u64,
+        received: u64,
+    },
+    EpochChanged {
+        expected: u64,
+        received: u64,
+    },
+    VenueClientIdAhead {
+        local: u64,
+        venue: u64,
+    },
+    ReportConflict {
+        sequence: u64,
+        cause: Box<PlanckError>,
+    },
     CorruptJournal(&'static str),
     JournalCapacity,
     JournalPoisoned,
@@ -76,6 +98,9 @@ impl fmt::Display for PlanckError {
                     "venue client ID high-water mark {venue} exceeds local {local}"
                 )
             }
+            Self::ReportConflict { sequence, cause } => {
+                write!(f, "reconciliation failed at report {sequence}: {cause}")
+            }
             Self::CorruptJournal(reason) => {
                 write!(f, "journal corruption: {reason}")
             }
@@ -105,6 +130,7 @@ impl fmt::Display for PlanckError {
 impl Error for PlanckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::ReportConflict { cause, .. } => Some(cause.as_ref()),
             Self::Wire(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Serialization(error) => Some(error),
