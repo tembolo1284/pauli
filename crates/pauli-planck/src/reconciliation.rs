@@ -1,9 +1,11 @@
-//! Deterministic projection from durable order registrations
+//! Deterministic projection from durable registrations
 //! and numbered Planck venue reports.
 //!
-//! A failed reconstruction publishes no reconciled book.
+//! Supports historical reconstruction at an exact report
+//! checkpoint without modifying either journal.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 
 use planck_wire::VenueMessage;
 
@@ -20,23 +22,55 @@ pub struct ReconciledBook {
 
 impl ReconciledBook {
     pub fn rebuild(registry: &OrderRegistry, reports: &ReportJournal) -> Result<Self, PlanckError> {
+        Self::rebuild_at(registry, reports, reports.checkpoint().next_report())
+    }
+
+    /// Reconstruct observations strictly before next_report.
+    ///
+    /// Orders registered at the boundary are visible as
+    /// registered but do not have later venue observations.
+    pub fn rebuild_at(
+        registry: &OrderRegistry,
+        reports: &ReportJournal,
+        next_report: NonZeroU64,
+    ) -> Result<Self, PlanckError> {
         registry.validate_reports(reports)?;
+
+        if next_report > reports.checkpoint().next_report() {
+            return Err(PlanckError::InvalidState(
+                "historical checkpoint exceeds durable report history",
+            ));
+        }
 
         let orders = registry
             .bindings()
             .iter()
+            .filter(|(_, binding)| binding.first_report() <= next_report.get())
             .map(|(client_id, binding)| (*client_id, ReconciledOrder::new(binding.clone())))
             .collect();
+
+        let current = reports.checkpoint();
+
+        let checkpoint = ReportCheckpoint::new(
+            current.scope().clone(),
+            current.client_id(),
+            current.epoch(),
+            next_report,
+        )?;
 
         let mut book = Self {
             orders,
             venue_to_client: BTreeMap::new(),
-            checkpoint: reports.checkpoint().clone(),
+            checkpoint,
         };
 
         let mut next_sequence = 1_u64;
 
         for report in reports.reports() {
+            if report.sequence >= next_report.get() {
+                break;
+            }
+
             if report.sequence != next_sequence {
                 return Err(PlanckError::ReplayGap {
                     expected: next_sequence,
@@ -55,10 +89,10 @@ impl ReconciledBook {
                 .ok_or(PlanckError::IdentifierExhausted)?;
         }
 
-        if next_sequence != reports.checkpoint().next_report().get() {
+        if next_sequence != next_report.get() {
             return Err(PlanckError::ReplayGap {
                 expected: next_sequence,
-                received: reports.checkpoint().next_report().get(),
+                received: next_report.get(),
             });
         }
 

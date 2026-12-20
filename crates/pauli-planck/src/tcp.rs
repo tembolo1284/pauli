@@ -1,9 +1,7 @@
 //! Supervised local paper TCP session.
 //!
 //! Supports login, heartbeats, durable report observation,
-//! and one-send supervised paper order transmission.
-//!
-//! Cancellation transmission is not implemented here.
+//! one-send order submission and one-cancel transmission.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -16,8 +14,8 @@ use planck_wire::{Heartbeat, LoginRequest, VenueMessage};
 use crate::framing::read_venue_message;
 use crate::paper_plan::unix_millis;
 use crate::{
-    ApprovedPaperPlan, ClientIds, OrderRegistry, PaperClaims, PaperWriteOutcome, PlanckError,
-    ReportCheckpoint, ReportCursor, ReportJournal,
+    ApprovedCancelPlan, ApprovedPaperPlan, CancelClaims, ClientIds, OrderRegistry, PaperClaims,
+    PaperWriteOutcome, PlanckError, ReportCheckpoint, ReportCursor, ReportJournal,
 };
 
 const MAX_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,21 +29,22 @@ pub struct ObservedMessage {
 #[derive(Debug)]
 pub struct PaperSubmissionResult {
     pub wire_client_id: u64,
-
-    /// Local transport disposition, not venue acceptance.
     pub outcome: PaperWriteOutcome,
-
-    /// Preserved local error when applicable.
     pub transport_error: Option<PlanckError>,
+    pub persistence: Result<(), PlanckError>,
+}
 
-    /// Independent result of saving the local outcome.
+#[derive(Debug)]
+pub struct PaperCancelResult {
+    pub wire_client_id: u64,
+    pub venue_order_id: u64,
+    pub outcome: PaperWriteOutcome,
+    pub transport_error: Option<PlanckError>,
     pub persistence: Result<(), PlanckError>,
 }
 
 pub struct TcpSession<'a> {
-    // Retain the identifier journal's cooperative lease.
     ids: &'a ClientIds,
-
     stream: Option<TcpStream>,
     cursor: ReportCursor,
     idle_timeout_ms: u16,
@@ -135,7 +134,6 @@ impl<'a> TcpSession<'a> {
         self.idle_timeout_ms
     }
 
-    /// High-water mark observed during login.
     pub fn venue_high_water(&self) -> u64 {
         self.venue_high_water
     }
@@ -148,13 +146,6 @@ impl<'a> TcpSession<'a> {
         self.is_open() && self.cursor.replay_complete()
     }
 
-    /// Submit one explicitly approved, registered paper order.
-    ///
-    /// Validation failures before durable claiming transmit
-    /// nothing. Once the claim is durable, the ID remains
-    /// consumed regardless of transport outcome.
-    ///
-    /// No automatic retry is performed.
     pub fn submit_paper(
         &mut self,
         registry: &OrderRegistry,
@@ -162,76 +153,23 @@ impl<'a> TcpSession<'a> {
         claims: &mut PaperClaims,
         approved: ApprovedPaperPlan,
     ) -> Result<PaperSubmissionResult, PlanckError> {
-        if !self.replay_complete() {
-            return Err(PlanckError::InvalidState(
-                "paper session replay is not complete",
-            ));
-        }
-
-        reports.ensure_healthy()?;
-
-        if reports.checkpoint() != self.cursor.checkpoint() {
-            self.close();
-
-            return Err(PlanckError::IdentityMismatch);
-        }
-
-        if !matches!(self.ids.scope().environment(), ExecutionEnvironment::Paper) {
-            return Err(PlanckError::InvalidScope);
-        }
+        self.ensure_ready(reports)?;
 
         let wire_id = approved.wire_client_id();
 
-        let binding = registry.get(wire_id).ok_or(PlanckError::InvalidState(
-            "approved paper order is not registered",
-        ))?;
-
-        let allocated = self
-            .ids
-            .lookup(binding.key())?
-            .ok_or(PlanckError::InvalidState(
-                "paper order allocation is missing",
-            ))?;
-
-        if allocated.get() != wire_id {
-            return Err(PlanckError::IdentityMismatch);
-        }
+        self.validate_mapping(registry, wire_id)?;
 
         let now_ms = unix_millis()?;
 
-        // This synchronizes the one-send claim before
-        // the transport can be invoked.
         let wire = claims.claim(registry, reports, &approved, self.venue_high_water, now_ms)?;
 
-        // Recheck expiration after potentially slow disk I/O.
         let final_check = unix_millis().and_then(|now| approved.validate_at(now));
 
-        let (outcome, transport_error) = match final_check {
-            Err(error) => (PaperWriteOutcome::NotSent, Some(error)),
+        let (outcome, transport_error) = self.write_claimed(&wire.to_bytes(), final_check);
 
-            Ok(()) => match self.stream.as_mut() {
-                Some(stream) => match stream.write_all(&wire.to_bytes()) {
-                    Ok(()) => (PaperWriteOutcome::WriteCompleted, None),
-
-                    Err(error) => (PaperWriteOutcome::Uncertain, Some(PlanckError::Io(error))),
-                },
-
-                None => (
-                    PaperWriteOutcome::NotSent,
-                    Some(PlanckError::InvalidState(
-                        "paper session closed before write",
-                    )),
-                ),
-            },
-        };
-
-        // Preserve the observed transport disposition even
-        // if recording it subsequently fails.
         let persistence = claims.record_outcome(wire_id, outcome);
 
-        if outcome != PaperWriteOutcome::WriteCompleted || persistence.is_err() {
-            self.close();
-        }
+        self.finish_write(outcome, persistence.is_ok());
 
         Ok(PaperSubmissionResult {
             wire_client_id: wire_id,
@@ -241,8 +179,55 @@ impl<'a> TcpSession<'a> {
         })
     }
 
-    /// Receive one decoded venue message and persist it
-    /// before advancing the report cursor.
+    /// Transmit one expressly approved cancellation.
+    ///
+    /// The exact accepted venue order ID is determined
+    /// from durable, reconciled submission evidence.
+    pub fn cancel_paper(
+        &mut self,
+        registry: &OrderRegistry,
+        reports: &ReportJournal,
+        submissions: &PaperClaims,
+        cancels: &mut CancelClaims,
+        approved: ApprovedCancelPlan,
+    ) -> Result<PaperCancelResult, PlanckError> {
+        self.ensure_ready(reports)?;
+
+        let wire_id = approved.wire_client_id();
+        let venue_id = approved.venue_order_id();
+
+        self.validate_mapping(registry, wire_id)?;
+
+        if self.venue_high_water > submissions.highest_claimed_id() {
+            return Err(PlanckError::VenueClientIdAhead {
+                local: submissions.highest_claimed_id(),
+                venue: self.venue_high_water,
+            });
+        }
+
+        let now_ms = unix_millis()?;
+
+        // Synchronize the cancellation claim before the
+        // transport can receive the exact CancelOrder bytes.
+        let wire = cancels.claim(submissions, registry, reports, &approved, now_ms)?;
+
+        let final_check = unix_millis().and_then(|now| approved.validate_at(now));
+
+        let (outcome, transport_error) = self.write_claimed(&wire.to_bytes(), final_check);
+
+        let persistence = cancels.record_outcome(venue_id, outcome);
+
+        self.finish_write(outcome, persistence.is_ok());
+
+        Ok(PaperCancelResult {
+            wire_client_id: wire_id,
+            venue_order_id: venue_id,
+            outcome,
+            transport_error,
+            persistence,
+        })
+    }
+
     pub fn receive(&mut self, journal: &mut ReportJournal) -> Result<ObservedMessage, PlanckError> {
         if let Err(error) = journal.ensure_healthy() {
             self.close();
@@ -287,7 +272,6 @@ impl<'a> TcpSession<'a> {
         })
     }
 
-    /// Send one heartbeat without automatic retries.
     pub fn send_heartbeat(&mut self) -> Result<(), PlanckError> {
         let result = {
             let stream = self
@@ -307,9 +291,83 @@ impl<'a> TcpSession<'a> {
         Ok(())
     }
 
-    /// Drop the connection without transmitting another
-    /// request. This is not proof of cancellation.
     pub fn close(&mut self) {
         self.stream = None;
+    }
+
+    fn ensure_ready(&mut self, reports: &ReportJournal) -> Result<(), PlanckError> {
+        if !self.replay_complete() {
+            return Err(PlanckError::InvalidState(
+                "paper session replay is not complete",
+            ));
+        }
+
+        reports.ensure_healthy()?;
+
+        if reports.checkpoint() != self.cursor.checkpoint() {
+            self.close();
+
+            return Err(PlanckError::IdentityMismatch);
+        }
+
+        if !matches!(self.ids.scope().environment(), ExecutionEnvironment::Paper) {
+            return Err(PlanckError::InvalidScope);
+        }
+
+        Ok(())
+    }
+
+    fn validate_mapping(&self, registry: &OrderRegistry, wire_id: u64) -> Result<(), PlanckError> {
+        let binding = registry.get(wire_id).ok_or(PlanckError::InvalidState(
+            "approved paper order is not registered",
+        ))?;
+
+        let allocated = self
+            .ids
+            .lookup(binding.key())?
+            .ok_or(PlanckError::InvalidState(
+                "paper order allocation is missing",
+            ))?;
+
+        if allocated.get() != wire_id {
+            return Err(PlanckError::IdentityMismatch);
+        }
+
+        Ok(())
+    }
+
+    /// Private shared transport path.
+    ///
+    /// Callers must have already persisted the corresponding
+    /// exact durable claim.
+    fn write_claimed(
+        &mut self,
+        bytes: &[u8],
+        final_check: Result<(), PlanckError>,
+    ) -> (PaperWriteOutcome, Option<PlanckError>) {
+        if let Err(error) = final_check {
+            return (PaperWriteOutcome::NotSent, Some(error));
+        }
+
+        let Some(stream) = self.stream.as_mut() else {
+            return (
+                PaperWriteOutcome::NotSent,
+                Some(PlanckError::InvalidState(
+                    "paper session closed before write",
+                )),
+            );
+        };
+
+        match stream.write_all(bytes) {
+            Ok(()) => (PaperWriteOutcome::WriteCompleted, None),
+
+            Err(error) => (PaperWriteOutcome::Uncertain, Some(PlanckError::Io(error))),
+        }
+    }
+
+    fn finish_write(&mut self, outcome: PaperWriteOutcome, persisted: bool) {
+        if outcome != PaperWriteOutcome::WriteCompleted || !persisted {
+            self.close();
+        }
     }
 }

@@ -1,10 +1,9 @@
 //! Planck paper execution adapter.
 //!
 //! Provides exact wire translation, durable identifier mapping,
-//! session recovery, report persistence, order registration,
-//! reconciliation, and supervised paper submission.
-//!
-//! No Coinbase trading functionality is exposed by this crate.
+//! session recovery, order registration, report persistence,
+//! economic reconciliation, and supervised paper submission
+//! and cancellation.
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +14,9 @@ use std::io;
 use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
 
 pub mod binding;
+pub mod cancel_claims;
+pub mod cancel_inspection;
+pub mod cancel_plan;
 pub mod client_ids;
 pub mod framing;
 pub mod order_entry;
@@ -30,6 +32,9 @@ pub mod tcp;
 mod storage;
 
 pub use binding::OrderBinding;
+pub use cancel_claims::CancelClaims;
+pub use cancel_inspection::{CancelDisposition, CancelInspection, inspect_cancel};
+pub use cancel_plan::{ApprovedCancelPlan, CancelPlan};
 pub use client_ids::ClientIds;
 pub use order_entry::{PlanckAdapter, SymbolBinding};
 pub use order_state::ReconciledOrder;
@@ -39,7 +44,7 @@ pub use reconciliation::ReconciledBook;
 pub use registration::OrderRegistry;
 pub use report_journal::{RecordedReport, ReportJournal};
 pub use session::{ReportCheckpoint, ReportCursor};
-pub use tcp::{ObservedMessage, PaperSubmissionResult, TcpSession};
+pub use tcp::{ObservedMessage, PaperCancelResult, PaperSubmissionResult, TcpSession};
 
 #[derive(Debug)]
 pub enum PlanckError {

@@ -1,9 +1,6 @@
 //! Durable one-send claims for Planck paper execution.
 //!
 //! Claim persistence precedes the TCP write.
-//! Neither a missing outcome nor a successful local write
-//! establishes venue acceptance.
-//!
 //! Recovery never transmits or retries an order.
 
 use std::collections::BTreeMap;
@@ -12,7 +9,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use pauli_core::lifecycle::OrderStatus;
-
 use planck_wire::{NewOrder as WireOrder, VenueMessage};
 
 use crate::paper_plan::{PlanRecord, SessionIdentity};
@@ -43,16 +39,8 @@ impl Header {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperWriteOutcome {
-    /// Approval or clock failed after durable claim creation.
-    /// No call to the transport write method was made.
     NotSent,
-
-    /// The complete message was written to the local socket.
-    /// This is NOT venue acceptance.
     WriteCompleted,
-
-    /// A write error occurred. Partial or complete delivery
-    /// cannot be excluded.
     Uncertain,
 }
 
@@ -114,11 +102,6 @@ pub struct PaperClaims {
 }
 
 impl PaperClaims {
-    /// Initialize claims at the beginning of a verified
-    /// paper report stream.
-    ///
-    /// Never use this function to replace lost historical
-    /// claim evidence.
     pub fn create(
         path: &Path,
         registry: &OrderRegistry,
@@ -145,10 +128,6 @@ impl PaperClaims {
         })
     }
 
-    /// Recover durable claims and local write outcomes.
-    ///
-    /// Expiration is evaluated using historical claim
-    /// timestamps, not the current wall clock.
     pub fn recover(
         path: &Path,
         registry: &OrderRegistry,
@@ -258,8 +237,24 @@ impl PaperClaims {
             .and_then(|state| state.outcome)
     }
 
+    pub(crate) fn claim_digest(&self, wire_client_id: u64) -> Option<&str> {
+        self.claims
+            .get(&wire_client_id)
+            .map(|state| state.claim.digest.as_str())
+    }
+
     pub fn ensure_healthy(&self) -> Result<(), PlanckError> {
         self.storage.ensure_healthy()
+    }
+
+    pub(crate) fn validate_history(
+        &self,
+        registry: &OrderRegistry,
+        reports: &ReportJournal,
+    ) -> Result<(), PlanckError> {
+        self.validate_context(registry, reports)?;
+
+        self.validate_report_claims(reports)
     }
 
     fn validate_context(
@@ -282,8 +277,6 @@ impl PaperClaims {
         Ok(())
     }
 
-    /// Confirm that every observed submission disposition
-    /// has a preceding compatible durable claim.
     fn validate_report_claims(&self, reports: &ReportJournal) -> Result<(), PlanckError> {
         for report in reports.reports() {
             let wire_id = match report.message {
@@ -312,11 +305,7 @@ impl PaperClaims {
         Ok(())
     }
 
-    /// Persist the one-send claim.
-    ///
-    /// This is crate-private: the supervised TCP session is
-    /// responsible for invoking it immediately before its
-    /// single transport attempt.
+    /// Synchronize a one-send claim before transmission.
     pub(crate) fn claim(
         &mut self,
         registry: &OrderRegistry,
@@ -325,9 +314,7 @@ impl PaperClaims {
         venue_high_water: u64,
         now_ms: u64,
     ) -> Result<WireOrder, PlanckError> {
-        self.validate_context(registry, reports)?;
-
-        self.validate_report_claims(reports)?;
+        self.validate_history(registry, reports)?;
 
         approved.validate_at(now_ms)?;
 
@@ -356,8 +343,6 @@ impl PaperClaims {
 
         let book = ReconciledBook::rebuild(registry, reports)?;
 
-        // Initial pilot policy: only one unresolved
-        // submission is permitted per paper session.
         for client_id in self.claims.keys() {
             let prior = book.get(*client_id).ok_or(PlanckError::InvalidState(
                 "claim references missing reconciled order",
@@ -407,9 +392,6 @@ impl PaperClaims {
         Ok(wire)
     }
 
-    /// Persist the classified result of the local write.
-    ///
-    /// Existing claims remain intact even if this operation fails.
     pub(crate) fn record_outcome(
         &mut self,
         wire_client_id: u64,
