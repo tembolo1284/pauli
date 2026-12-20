@@ -14,32 +14,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pauli_core::instrument::{
-    DecimalIncrement, InstrumentSpec,
-};
-use pauli_core::venue::{
-    ExecutionEnvironment, ExecutionScope,
-    ScopedClientOrderId, VenueId,
-};
+use pauli_core::instrument::{DecimalIncrement, InstrumentSpec};
+use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, ScopedClientOrderId, VenueId};
 use pauli_core::{
-    ClientOrderId, InstrumentId, NewOrder, OrderKind,
-    PriceTicks, Quantity, Side, TimeInForce,
+    ClientOrderId, InstrumentId, NewOrder, OrderKind, PriceTicks, Quantity, Side, TimeInForce,
 };
 
 use pauli_planck::{
-    ApprovedPaperPlan, ClientIds, OrderRegistry,
-    PaperClaims, PaperPlan, PlanckAdapter,
+    ApprovedPaperPlan, ClientIds, OrderRegistry, PaperClaims, PaperPlan, PlanckAdapter,
     ReportCheckpoint, ReportJournal, SymbolBinding,
 };
 
-use pauli_submit::venue::{
-    VenueClientOrderId, VenueOrder, VenueProduct,
-};
+use pauli_submit::venue::{VenueClientOrderId, VenueOrder, VenueProduct};
 
 use planck_wire::{
-    LoginAccepted, LoginRequest, Message,
-    NewOrder as WireOrder,
-    OrderAccepted, VenueMessage,
+    LoginAccepted, LoginRequest, Message, NewOrder as WireOrder, OrderAccepted, VenueMessage,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -56,8 +45,7 @@ impl TestDirectory {
             .unwrap()
             .as_nanos();
 
-        let counter =
-            COUNTER.fetch_add(1, Ordering::Relaxed);
+        let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
 
         let path = std::env::temp_dir().join(format!(
             "pauli-paper-{}-{now}-{counter}",
@@ -103,10 +91,8 @@ pub fn spec() -> InstrumentSpec {
     InstrumentSpec::new(
         InstrumentId::new("PAPER:BTC:USD").unwrap(),
         "BTC-USD",
-        DecimalIncrement::new(NonZeroU64::MIN, 8)
-            .unwrap(),
-        DecimalIncrement::new(NonZeroU64::MIN, 2)
-            .unwrap(),
+        DecimalIncrement::new(NonZeroU64::MIN, 8).unwrap(),
+        DecimalIncrement::new(NonZeroU64::MIN, 2).unwrap(),
         Quantity::new(1).unwrap(),
     )
     .unwrap()
@@ -126,12 +112,7 @@ impl Fixture {
     pub fn new() -> Self {
         let directory = TestDirectory::new();
 
-        let ids = ClientIds::create(
-            &directory.join("ids.journal"),
-            scope(),
-            client_id(),
-        )
-        .unwrap();
+        let ids = ClientIds::create(&directory.join("ids.journal"), scope(), client_id()).unwrap();
 
         let checkpoint = ReportCheckpoint::new(
             scope(),
@@ -141,36 +122,20 @@ impl Fixture {
         )
         .unwrap();
 
-        let reports = ReportJournal::create(
-            &directory.join("reports.journal"),
-            &ids,
-            &checkpoint,
-        )
-        .unwrap();
+        let reports =
+            ReportJournal::create(&directory.join("reports.journal"), &ids, &checkpoint).unwrap();
 
-        let registry = OrderRegistry::create(
-            &directory.join("orders.journal"),
-            &ids,
-            &reports,
-        )
-        .unwrap();
+        let registry =
+            OrderRegistry::create(&directory.join("orders.journal"), &ids, &reports).unwrap();
 
-        let claims = PaperClaims::create(
-            &directory.join("claims.journal"),
-            &registry,
-            &reports,
-        )
-        .unwrap();
+        let claims =
+            PaperClaims::create(&directory.join("claims.journal"), &registry, &reports).unwrap();
 
         let spec = spec();
 
         let adapter = PlanckAdapter::new(
             scope(),
-            vec![SymbolBinding::new(
-                3,
-                spec.clone(),
-                NonZeroU64::MIN,
-            )],
+            vec![SymbolBinding::new(3, spec.clone(), NonZeroU64::MIN)],
         )
         .unwrap();
 
@@ -185,17 +150,10 @@ impl Fixture {
         }
     }
 
-    pub fn register(
-        &mut self,
-        internal_id: &str,
-    ) -> u64 {
-        let internal_id =
-            ClientOrderId::new(internal_id).unwrap();
+    pub fn register(&mut self, internal_id: &str) -> u64 {
+        let internal_id = ClientOrderId::new(internal_id).unwrap();
 
-        let key = ScopedClientOrderId::new(
-            scope(),
-            internal_id.clone(),
-        );
+        let key = ScopedClientOrderId::new(scope(), internal_id.clone());
 
         let wire_id = self.ids.allocate(&key).unwrap();
 
@@ -221,23 +179,13 @@ impl Fixture {
         )
         .unwrap();
 
-        self.registry.register(
-            &self.ids,
-            &self.reports,
-            &self.adapter,
-            &request,
-        )
-        .unwrap()
+        self.registry
+            .register(&self.ids, &self.reports, &self.adapter, &request)
+            .unwrap()
     }
 
     pub fn plan(&self, wire_id: u64) -> PaperPlan {
-        PaperPlan::prepare(
-            &self.registry,
-            &self.reports,
-            wire_id,
-            30_000,
-        )
-        .unwrap()
+        PaperPlan::prepare(&self.registry, &self.reports, wire_id, 30_000).unwrap()
     }
 
     /// Synthetic approval for tests only.
@@ -250,37 +198,25 @@ impl Fixture {
     }
 
     pub fn record(&mut self, message: VenueMessage) {
-        let current =
-            self.reports.checkpoint().clone();
+        let current = self.reports.checkpoint().clone();
 
         let next = ReportCheckpoint::new(
             current.scope().clone(),
             current.client_id(),
             current.epoch(),
-            NonZeroU64::new(
-                current.next_report().get() + 1,
-            )
-            .unwrap(),
+            NonZeroU64::new(current.next_report().get() + 1).unwrap(),
         )
         .unwrap();
 
-        self.reports.append(
-            &current,
-            &message,
-            &next,
-        )
-        .unwrap();
+        self.reports.append(&current, &message, &next).unwrap();
     }
 }
 
-pub fn spawn_venue<F>(
-    action: F,
-) -> (SocketAddr, JoinHandle<()>)
+pub fn spawn_venue<F>(action: F) -> (SocketAddr, JoinHandle<()>)
 where
     F: FnOnce(TcpStream) + Send + 'static,
 {
-    let listener =
-        TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 
     let address = listener.local_addr().unwrap();
 
@@ -296,9 +232,7 @@ where
     (address, handle)
 }
 
-pub fn read_login(
-    stream: &mut TcpStream,
-) -> LoginRequest {
+pub fn read_login(stream: &mut TcpStream) -> LoginRequest {
     let mut bytes = [0_u8; LoginRequest::SIZE];
 
     stream.read_exact(&mut bytes).unwrap();
@@ -306,9 +240,7 @@ pub fn read_login(
     LoginRequest::decode(&bytes).unwrap()
 }
 
-pub fn read_order(
-    stream: &mut TcpStream,
-) -> WireOrder {
+pub fn read_order(stream: &mut TcpStream) -> WireOrder {
     let mut bytes = [0_u8; WireOrder::SIZE];
 
     stream.read_exact(&mut bytes).unwrap();
@@ -316,12 +248,7 @@ pub fn read_order(
     WireOrder::decode(&bytes).unwrap()
 }
 
-pub fn send_login(
-    stream: &mut TcpStream,
-    next: u64,
-    live_from: u64,
-    high_water: u64,
-) {
+pub fn send_login(stream: &mut TcpStream, next: u64, live_from: u64, high_water: u64) {
     let login = LoginAccepted {
         session_id: 7,
         idle_timeout_ms: 3000,
@@ -334,10 +261,7 @@ pub fn send_login(
     stream.write_all(&login.to_bytes()).unwrap();
 }
 
-pub fn accepted(
-    client_order_id: u64,
-    order_id: u64,
-) -> OrderAccepted {
+pub fn accepted(client_order_id: u64, order_id: u64) -> OrderAccepted {
     OrderAccepted {
         client_order_id,
         order_id,

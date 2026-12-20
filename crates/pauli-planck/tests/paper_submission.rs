@@ -3,21 +3,16 @@ mod common;
 use std::io::Write;
 
 use common::{
-    Fixture, TIMEOUT, TOKEN, accepted,
-    expect_no_more_bytes, read_login, read_order,
-    send_login, spawn_venue,
+    Fixture, TIMEOUT, TOKEN, accepted, expect_no_more_bytes, read_login, read_order, send_login,
+    spawn_venue,
 };
 
 use pauli_core::lifecycle::OrderStatus;
 
-use pauli_planck::{
-    PaperPlan, PaperWriteOutcome, PlanckError,
-    ReconciledBook, TcpSession,
-};
+use pauli_planck::{PaperPlan, PaperWriteOutcome, PlanckError, ReconciledBook, TcpSession};
 
 use planck_wire::{
-    Executed, Liquidity, OrderRejected,
-    RejectCode, Side, TimeInForce, VenueMessage,
+    Executed, Liquidity, OrderRejected, RejectCode, Side, TimeInForce, VenueMessage,
 };
 
 #[test]
@@ -46,10 +41,7 @@ fn exact_order_is_transmitted_once_and_reconciled() {
         assert_eq!(order.qty, 10);
         assert_eq!(order.tif, TimeInForce::Day);
 
-        stream.write_all(
-            &accepted(id, 55).to_bytes(),
-        )
-        .unwrap();
+        stream.write_all(&accepted(id, 55).to_bytes()).unwrap();
 
         let execution = Executed {
             liquidity: Liquidity::Maker,
@@ -66,30 +58,21 @@ fn exact_order_is_transmitted_once_and_reconciled() {
         expect_no_more_bytes(&mut stream);
     });
 
-    let checkpoint =
-        fixture.reports.checkpoint().clone();
+    let checkpoint = fixture.reports.checkpoint().clone();
 
-    let mut session = TcpSession::connect(
-        address,
-        &fixture.ids,
-        Some(&checkpoint),
-        TOKEN,
-        TIMEOUT,
-    )
-    .unwrap();
+    let mut session =
+        TcpSession::connect(address, &fixture.ids, Some(&checkpoint), TOKEN, TIMEOUT).unwrap();
 
-    let result = session.submit_paper(
-        &fixture.registry,
-        &fixture.reports,
-        &mut fixture.claims,
-        approval,
-    )
-    .unwrap();
+    let result = session
+        .submit_paper(
+            &fixture.registry,
+            &fixture.reports,
+            &mut fixture.claims,
+            approval,
+        )
+        .unwrap();
 
-    assert_eq!(
-        result.outcome,
-        PaperWriteOutcome::WriteCompleted
-    );
+    assert_eq!(result.outcome, PaperWriteOutcome::WriteCompleted);
 
     assert!(result.transport_error.is_none());
     assert!(result.persistence.is_ok());
@@ -102,58 +85,37 @@ fn exact_order_is_transmitted_once_and_reconciled() {
     );
 
     // The venue response has not yet been consumed.
-    let before = ReconciledBook::rebuild(
-        &fixture.registry,
-        &fixture.reports,
-    )
-    .unwrap();
+    let before = ReconciledBook::rebuild(&fixture.registry, &fixture.reports).unwrap();
 
-    assert_eq!(
-        before.get(id).unwrap().status(),
-        OrderStatus::Created
-    );
+    assert_eq!(before.get(id).unwrap().status(), OrderStatus::Created);
 
     assert!(
-        session.submit_paper(
-            &fixture.registry,
-            &fixture.reports,
-            &mut fixture.claims,
-            duplicate,
-        )
-        .is_err()
+        session
+            .submit_paper(
+                &fixture.registry,
+                &fixture.reports,
+                &mut fixture.claims,
+                duplicate,
+            )
+            .is_err()
     );
 
-    let observed = session.receive(
-        &mut fixture.reports,
-    )
-    .unwrap();
+    let observed = session.receive(&mut fixture.reports).unwrap();
 
     assert_eq!(
         observed.message,
-        VenueMessage::OrderAccepted(
-            accepted(id, 55),
-        )
+        VenueMessage::OrderAccepted(accepted(id, 55),)
     );
 
     assert_eq!(observed.persistence.unwrap(), Some(1));
 
-    let observed = session.receive(
-        &mut fixture.reports,
-    )
-    .unwrap();
+    let observed = session.receive(&mut fixture.reports).unwrap();
 
-    assert!(matches!(
-        observed.message,
-        VenueMessage::Executed(_)
-    ));
+    assert!(matches!(observed.message, VenueMessage::Executed(_)));
 
     assert_eq!(observed.persistence.unwrap(), Some(2));
 
-    let book = ReconciledBook::rebuild(
-        &fixture.registry,
-        &fixture.reports,
-    )
-    .unwrap();
+    let book = ReconciledBook::rebuild(&fixture.registry, &fixture.reports).unwrap();
 
     let order = book.get(id).unwrap();
 
@@ -193,13 +155,14 @@ fn incomplete_replay_blocks_submission() {
     assert!(!session.replay_complete());
 
     assert!(
-        session.submit_paper(
-            &fixture.registry,
-            &fixture.reports,
-            &mut fixture.claims,
-            approval,
-        )
-        .is_err()
+        session
+            .submit_paper(
+                &fixture.registry,
+                &fixture.reports,
+                &mut fixture.claims,
+                approval,
+            )
+            .is_err()
     );
 
     assert!(fixture.claims.is_empty());
@@ -240,29 +203,28 @@ fn unobserved_prior_claim_blocks_distinct_order() {
     )
     .unwrap();
 
-    let result = session.submit_paper(
-        &fixture.registry,
-        &fixture.reports,
-        &mut fixture.claims,
-        first_approval,
-    )
-    .unwrap();
+    let result = session
+        .submit_paper(
+            &fixture.registry,
+            &fixture.reports,
+            &mut fixture.claims,
+            first_approval,
+        )
+        .unwrap();
 
-    assert_eq!(
-        result.outcome,
-        PaperWriteOutcome::WriteCompleted
-    );
+    assert_eq!(result.outcome, PaperWriteOutcome::WriteCompleted);
 
     assert!(result.persistence.is_ok());
 
     assert!(
-        session.submit_paper(
-            &fixture.registry,
-            &fixture.reports,
-            &mut fixture.claims,
-            second_approval,
-        )
-        .is_err()
+        session
+            .submit_paper(
+                &fixture.registry,
+                &fixture.reports,
+                &mut fixture.claims,
+                second_approval,
+            )
+            .is_err()
     );
 
     assert!(fixture.claims.is_claimed(first));
@@ -348,10 +310,7 @@ fn terminal_rejection_permits_distinct_new_order() {
 
         assert_eq!(second_order.client_order_id, second);
 
-        stream.write_all(
-            &accepted(second, 55).to_bytes(),
-        )
-        .unwrap();
+        stream.write_all(&accepted(second, 55).to_bytes()).unwrap();
 
         expect_no_more_bytes(&mut stream);
     });
@@ -365,17 +324,19 @@ fn terminal_rejection_permits_distinct_new_order() {
     )
     .unwrap();
 
-    let first_result = session.submit_paper(
-        &fixture.registry,
-        &fixture.reports,
-        &mut fixture.claims,
-        first_approval,
-    )
-    .unwrap();
+    let first_result = session
+        .submit_paper(
+            &fixture.registry,
+            &fixture.reports,
+            &mut fixture.claims,
+            first_approval,
+        )
+        .unwrap();
 
     assert!(first_result.persistence.is_ok());
 
-    session.receive(&mut fixture.reports)
+    session
+        .receive(&mut fixture.reports)
         .unwrap()
         .persistence
         .unwrap();
@@ -383,63 +344,46 @@ fn terminal_rejection_permits_distinct_new_order() {
     // Approval must be refreshed after the report boundary
     // has changed, even though prior rejection is terminal.
     assert!(
-        session.submit_paper(
-            &fixture.registry,
-            &fixture.reports,
-            &mut fixture.claims,
-            stale_second,
-        )
-        .is_err()
+        session
+            .submit_paper(
+                &fixture.registry,
+                &fixture.reports,
+                &mut fixture.claims,
+                stale_second,
+            )
+            .is_err()
     );
 
-    let plan = PaperPlan::prepare(
-        &fixture.registry,
-        &fixture.reports,
-        second,
-        30_000,
-    )
-    .unwrap();
+    let plan = PaperPlan::prepare(&fixture.registry, &fixture.reports, second, 30_000).unwrap();
 
     let confirmation = plan.confirmation();
 
-    let approved =
-        plan.approve(&confirmation).unwrap();
+    let approved = plan.approve(&confirmation).unwrap();
 
-    let second_result = session.submit_paper(
-        &fixture.registry,
-        &fixture.reports,
-        &mut fixture.claims,
-        approved,
-    )
-    .unwrap();
+    let second_result = session
+        .submit_paper(
+            &fixture.registry,
+            &fixture.reports,
+            &mut fixture.claims,
+            approved,
+        )
+        .unwrap();
 
-    assert_eq!(
-        second_result.outcome,
-        PaperWriteOutcome::WriteCompleted
-    );
+    assert_eq!(second_result.outcome, PaperWriteOutcome::WriteCompleted);
 
     assert!(second_result.persistence.is_ok());
 
-    session.receive(&mut fixture.reports)
+    session
+        .receive(&mut fixture.reports)
         .unwrap()
         .persistence
         .unwrap();
 
-    let book = ReconciledBook::rebuild(
-        &fixture.registry,
-        &fixture.reports,
-    )
-    .unwrap();
+    let book = ReconciledBook::rebuild(&fixture.registry, &fixture.reports).unwrap();
 
-    assert_eq!(
-        book.get(first).unwrap().status(),
-        OrderStatus::Rejected
-    );
+    assert_eq!(book.get(first).unwrap().status(), OrderStatus::Rejected);
 
-    assert_eq!(
-        book.get(second).unwrap().status(),
-        OrderStatus::Working
-    );
+    assert_eq!(book.get(second).unwrap().status(), OrderStatus::Working);
 
     assert_eq!(fixture.claims.len(), 2);
 

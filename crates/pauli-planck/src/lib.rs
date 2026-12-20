@@ -12,9 +12,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
-use pauli_core::venue::{
-    ExecutionEnvironment, ExecutionScope, VenueId,
-};
+use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
 
 pub mod binding;
 pub mod client_ids;
@@ -41,9 +39,7 @@ pub use reconciliation::ReconciledBook;
 pub use registration::OrderRegistry;
 pub use report_journal::{RecordedReport, ReportJournal};
 pub use session::{ReportCheckpoint, ReportCursor};
-pub use tcp::{
-    ObservedMessage, PaperSubmissionResult, TcpSession,
-};
+pub use tcp::{ObservedMessage, PaperSubmissionResult, TcpSession};
 
 #[derive(Debug)]
 pub enum PlanckError {
@@ -110,10 +106,7 @@ impl fmt::Display for PlanckError {
                 )
             }
             Self::ReportConflict { sequence, cause } => {
-                write!(
-                    f,
-                    "reconciliation failed at report {sequence}: {cause}"
-                )
+                write!(f, "reconciliation failed at report {sequence}: {cause}")
             }
             Self::CorruptJournal(reason) => {
                 write!(f, "journal corruption: {reason}")
@@ -180,17 +173,14 @@ impl From<serde_json::Error> for PlanckError {
     }
 }
 
-pub(crate) fn validate_scope(
-    scope: &ExecutionScope,
-) -> Result<(), PlanckError> {
+pub(crate) fn validate_scope(scope: &ExecutionScope) -> Result<(), PlanckError> {
     if !matches!(scope.venue(), VenueId::Planck) {
         return Err(PlanckError::InvalidScope);
     }
 
     if !matches!(
         scope.environment(),
-        ExecutionEnvironment::Paper
-            | ExecutionEnvironment::OfflineSimulation
+        ExecutionEnvironment::Paper | ExecutionEnvironment::OfflineSimulation
     ) {
         return Err(PlanckError::InvalidScope);
     }

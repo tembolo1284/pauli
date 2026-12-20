@@ -11,15 +11,12 @@ use std::time::Duration;
 
 use pauli_core::venue::ExecutionEnvironment;
 
-use planck_wire::{
-    Heartbeat, LoginRequest, VenueMessage,
-};
+use planck_wire::{Heartbeat, LoginRequest, VenueMessage};
 
 use crate::framing::read_venue_message;
 use crate::paper_plan::unix_millis;
 use crate::{
-    ApprovedPaperPlan, ClientIds, OrderRegistry,
-    PaperClaims, PaperWriteOutcome, PlanckError,
+    ApprovedPaperPlan, ClientIds, OrderRegistry, PaperClaims, PaperWriteOutcome, PlanckError,
     ReportCheckpoint, ReportCursor, ReportJournal,
 };
 
@@ -63,10 +60,7 @@ impl<'a> TcpSession<'a> {
         token: u64,
         timeout: Duration,
     ) -> Result<Self, PlanckError> {
-        if !matches!(
-            ids.scope().environment(),
-            ExecutionEnvironment::Paper
-        ) {
+        if !matches!(ids.scope().environment(), ExecutionEnvironment::Paper) {
             return Err(PlanckError::InvalidScope);
         }
 
@@ -77,18 +71,14 @@ impl<'a> TcpSession<'a> {
         }
 
         if timeout.is_zero() || timeout > MAX_TIMEOUT {
-            return Err(PlanckError::InvalidState(
-                "invalid socket timeout",
-            ));
+            return Err(PlanckError::InvalidState("invalid socket timeout"));
         }
 
         ids.check_venue_high_water(0)?;
 
         let request = match prior {
             Some(checkpoint) => {
-                if checkpoint.scope() != ids.scope()
-                    || checkpoint.client_id() != ids.client_id()
-                {
+                if checkpoint.scope() != ids.scope() || checkpoint.client_id() != ids.client_id() {
                     return Err(PlanckError::IdentityMismatch);
                 }
 
@@ -102,15 +92,11 @@ impl<'a> TcpSession<'a> {
                     ));
                 }
 
-                LoginRequest::fresh(
-                    u32::from(ids.client_id().get()),
-                    token,
-                )
+                LoginRequest::fresh(u32::from(ids.client_id().get()), token)
             }
         };
 
-        let mut stream =
-            TcpStream::connect_timeout(&address, timeout)?;
+        let mut stream = TcpStream::connect_timeout(&address, timeout)?;
 
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
@@ -122,20 +108,15 @@ impl<'a> TcpSession<'a> {
             VenueMessage::LoginAccepted(login) => login,
 
             VenueMessage::LoginRejected(rejection) => {
-                return Err(PlanckError::LoginRefused(
-                    rejection.reason,
-                ));
+                return Err(PlanckError::LoginRefused(rejection.reason));
             }
 
             _ => {
-                return Err(PlanckError::InvalidState(
-                    "expected a login response",
-                ));
+                return Err(PlanckError::InvalidState("expected a login response"));
             }
         };
 
-        let cursor =
-            ReportCursor::from_login(ids, prior, login)?;
+        let cursor = ReportCursor::from_login(ids, prior, login)?;
 
         Ok(Self {
             ids,
@@ -164,8 +145,7 @@ impl<'a> TcpSession<'a> {
     }
 
     pub fn replay_complete(&self) -> bool {
-        self.is_open()
-            && self.cursor.replay_complete()
+        self.is_open() && self.cursor.replay_complete()
     }
 
     /// Submit one explicitly approved, registered paper order.
@@ -196,22 +176,19 @@ impl<'a> TcpSession<'a> {
             return Err(PlanckError::IdentityMismatch);
         }
 
-        if !matches!(
-            self.ids.scope().environment(),
-            ExecutionEnvironment::Paper
-        ) {
+        if !matches!(self.ids.scope().environment(), ExecutionEnvironment::Paper) {
             return Err(PlanckError::InvalidScope);
         }
 
         let wire_id = approved.wire_client_id();
 
-        let binding = registry.get(wire_id).ok_or(
-            PlanckError::InvalidState(
-                "approved paper order is not registered",
-            ),
-        )?;
+        let binding = registry.get(wire_id).ok_or(PlanckError::InvalidState(
+            "approved paper order is not registered",
+        ))?;
 
-        let allocated = self.ids.lookup(binding.key())?
+        let allocated = self
+            .ids
+            .lookup(binding.key())?
             .ok_or(PlanckError::InvalidState(
                 "paper order allocation is missing",
             ))?;
@@ -224,38 +201,20 @@ impl<'a> TcpSession<'a> {
 
         // This synchronizes the one-send claim before
         // the transport can be invoked.
-        let wire = claims.claim(
-            registry,
-            reports,
-            &approved,
-            self.venue_high_water,
-            now_ms,
-        )?;
+        let wire = claims.claim(registry, reports, &approved, self.venue_high_water, now_ms)?;
 
         // Recheck expiration after potentially slow disk I/O.
-        let final_check = unix_millis()
-            .and_then(|now| approved.validate_at(now));
+        let final_check = unix_millis().and_then(|now| approved.validate_at(now));
 
         let (outcome, transport_error) = match final_check {
-            Err(error) => (
-                PaperWriteOutcome::NotSent,
-                Some(error),
-            ),
+            Err(error) => (PaperWriteOutcome::NotSent, Some(error)),
 
             Ok(()) => match self.stream.as_mut() {
-                Some(stream) => {
-                    match stream.write_all(&wire.to_bytes()) {
-                        Ok(()) => (
-                            PaperWriteOutcome::WriteCompleted,
-                            None,
-                        ),
+                Some(stream) => match stream.write_all(&wire.to_bytes()) {
+                    Ok(()) => (PaperWriteOutcome::WriteCompleted, None),
 
-                        Err(error) => (
-                            PaperWriteOutcome::Uncertain,
-                            Some(PlanckError::Io(error)),
-                        ),
-                    }
-                }
+                    Err(error) => (PaperWriteOutcome::Uncertain, Some(PlanckError::Io(error))),
+                },
 
                 None => (
                     PaperWriteOutcome::NotSent,
@@ -268,12 +227,9 @@ impl<'a> TcpSession<'a> {
 
         // Preserve the observed transport disposition even
         // if recording it subsequently fails.
-        let persistence =
-            claims.record_outcome(wire_id, outcome);
+        let persistence = claims.record_outcome(wire_id, outcome);
 
-        if outcome != PaperWriteOutcome::WriteCompleted
-            || persistence.is_err()
-        {
+        if outcome != PaperWriteOutcome::WriteCompleted || persistence.is_err() {
             self.close();
         }
 
@@ -287,10 +243,7 @@ impl<'a> TcpSession<'a> {
 
     /// Receive one decoded venue message and persist it
     /// before advancing the report cursor.
-    pub fn receive(
-        &mut self,
-        journal: &mut ReportJournal,
-    ) -> Result<ObservedMessage, PlanckError> {
+    pub fn receive(&mut self, journal: &mut ReportJournal) -> Result<ObservedMessage, PlanckError> {
         if let Err(error) = journal.ensure_healthy() {
             self.close();
             return Err(error);
@@ -303,9 +256,10 @@ impl<'a> TcpSession<'a> {
         }
 
         let result = {
-            let stream = self.stream.as_mut().ok_or(
-                PlanckError::InvalidState("session is closed"),
-            )?;
+            let stream = self
+                .stream
+                .as_mut()
+                .ok_or(PlanckError::InvalidState("session is closed"))?;
 
             read_venue_message(stream)
         };
@@ -319,16 +273,11 @@ impl<'a> TcpSession<'a> {
             }
         };
 
-        let persistence = self.cursor.observe(
-            message,
-            |current, report, candidate| {
-                journal.append(current, report, candidate)
-            },
-        );
+        let persistence = self.cursor.observe(message, |current, report, candidate| {
+            journal.append(current, report, candidate)
+        });
 
-        if persistence.is_err()
-            || self.cursor.is_blocked()
-        {
+        if persistence.is_err() || self.cursor.is_blocked() {
             self.close();
         }
 
@@ -339,13 +288,12 @@ impl<'a> TcpSession<'a> {
     }
 
     /// Send one heartbeat without automatic retries.
-    pub fn send_heartbeat(
-        &mut self,
-    ) -> Result<(), PlanckError> {
+    pub fn send_heartbeat(&mut self) -> Result<(), PlanckError> {
         let result = {
-            let stream = self.stream.as_mut().ok_or(
-                PlanckError::InvalidState("session is closed"),
-            )?;
+            let stream = self
+                .stream
+                .as_mut()
+                .ok_or(PlanckError::InvalidState("session is closed"))?;
 
             stream.write_all(&Heartbeat {}.to_bytes())
         };

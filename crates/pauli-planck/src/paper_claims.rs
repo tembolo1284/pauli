@@ -13,18 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use pauli_core::lifecycle::OrderStatus;
 
-use planck_wire::{
-    NewOrder as WireOrder, VenueMessage,
-};
+use planck_wire::{NewOrder as WireOrder, VenueMessage};
 
-use crate::paper_plan::{
-    PlanRecord, SessionIdentity,
-};
+use crate::paper_plan::{PlanRecord, SessionIdentity};
 use crate::storage::JournalStorage;
-use crate::{
-    ApprovedPaperPlan, OrderRegistry, PlanckError,
-    ReconciledBook, ReportJournal,
-};
+use crate::{ApprovedPaperPlan, OrderRegistry, PlanckError, ReconciledBook, ReportJournal};
 
 const JOURNAL_VERSION: u32 = 1;
 const JOURNAL_KIND: &str = "planck-paper-claims";
@@ -38,20 +31,16 @@ struct Header {
 }
 
 impl Header {
-    fn new(
-        reports: &ReportJournal,
-    ) -> Result<Self, PlanckError> {
+    fn new(reports: &ReportJournal) -> Result<Self, PlanckError> {
         Ok(Self {
             kind: JOURNAL_KIND.to_owned(),
             version: JOURNAL_VERSION,
-            identity:
-                SessionIdentity::new(reports.checkpoint())?,
+            identity: SessionIdentity::new(reports.checkpoint())?,
         })
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperWriteOutcome {
     /// Approval or clock failed after durable claim creation.
@@ -104,7 +93,7 @@ impl StoredClaim {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum JournalRecord {
-    Claim(StoredClaim),
+    Claim(Box<StoredClaim>),
 
     Outcome {
         wire_client_id: u64,
@@ -147,8 +136,7 @@ impl PaperClaims {
 
         let bytes = serde_json::to_vec(&header)?;
 
-        let storage =
-            JournalStorage::create(path, &bytes)?;
+        let storage = JournalStorage::create(path, &bytes)?;
 
         Ok(Self {
             storage,
@@ -170,36 +158,32 @@ impl PaperClaims {
 
         let expected = Header::new(reports)?;
 
-        let (storage, records) =
-            JournalStorage::recover(path)?;
+        let (storage, records) = JournalStorage::recover(path)?;
 
         let mut records = records.into_iter();
 
-        let bytes = records.next().ok_or(
-            PlanckError::CorruptJournal(
-                "missing paper claim header",
-            ),
-        )?;
+        let bytes = records
+            .next()
+            .ok_or(PlanckError::CorruptJournal("missing paper claim header"))?;
 
-        let header: Header =
-            serde_json::from_slice(&bytes)?;
+        let header: Header = serde_json::from_slice(&bytes)?;
 
         if header != expected {
             return Err(PlanckError::IdentityMismatch);
         }
 
-        let mut claims =
-            BTreeMap::<u64, ClaimState>::new();
+        let mut claims = BTreeMap::<u64, ClaimState>::new();
 
         let mut last_claimed = 0_u64;
         let mut last_boundary = 1_u64;
 
         for bytes in records {
-            let record: JournalRecord =
-                serde_json::from_slice(&bytes)?;
+            let record: JournalRecord = serde_json::from_slice(&bytes)?;
 
             match record {
                 JournalRecord::Claim(claim) => {
+                    let claim = *claim;
+
                     claim.validate(registry, reports)?;
 
                     let wire_id = claim.plan.wire_client_id;
@@ -234,16 +218,10 @@ impl PaperClaims {
                 } => {
                     let state = claims
                         .get_mut(&wire_client_id)
-                        .ok_or(
-                            PlanckError::CorruptJournal(
-                                "write outcome has no claim",
-                            ),
-                        )?;
+                        .ok_or(PlanckError::CorruptJournal("write outcome has no claim"))?;
 
                     if state.outcome.is_some() {
-                        return Err(PlanckError::CorruptJournal(
-                            "duplicate paper write outcome",
-                        ));
+                        return Err(PlanckError::CorruptJournal("duplicate paper write outcome"));
                     }
 
                     state.outcome = Some(outcome);
@@ -271,15 +249,10 @@ impl PaperClaims {
     }
 
     pub fn highest_claimed_id(&self) -> u64 {
-        self.claims
-            .last_key_value()
-            .map_or(0, |(id, _)| *id)
+        self.claims.last_key_value().map_or(0, |(id, _)| *id)
     }
 
-    pub fn write_outcome(
-        &self,
-        wire_client_id: u64,
-    ) -> Option<PaperWriteOutcome> {
+    pub fn write_outcome(&self, wire_client_id: u64) -> Option<PaperWriteOutcome> {
         self.claims
             .get(&wire_client_id)
             .and_then(|state| state.outcome)
@@ -311,30 +284,19 @@ impl PaperClaims {
 
     /// Confirm that every observed submission disposition
     /// has a preceding compatible durable claim.
-    fn validate_report_claims(
-        &self,
-        reports: &ReportJournal,
-    ) -> Result<(), PlanckError> {
+    fn validate_report_claims(&self, reports: &ReportJournal) -> Result<(), PlanckError> {
         for report in reports.reports() {
             let wire_id = match report.message {
-                VenueMessage::OrderAccepted(value) => {
-                    value.client_order_id
-                }
-                VenueMessage::OrderRejected(value) => {
-                    value.client_order_id
-                }
+                VenueMessage::OrderAccepted(value) => value.client_order_id,
+                VenueMessage::OrderRejected(value) => value.client_order_id,
                 _ => continue,
             };
 
-            let state = self.claims.get(&wire_id).ok_or(
-                PlanckError::InvalidState(
-                    "venue disposition has no durable send claim",
-                ),
-            )?;
+            let state = self.claims.get(&wire_id).ok_or(PlanckError::InvalidState(
+                "venue disposition has no durable send claim",
+            ))?;
 
-            if report.sequence
-                < state.claim.plan.report_boundary
-            {
+            if report.sequence < state.claim.plan.report_boundary {
                 return Err(PlanckError::InvalidState(
                     "venue disposition predates send claim boundary",
                 ));
@@ -369,14 +331,9 @@ impl PaperClaims {
 
         approved.validate_at(now_ms)?;
 
-        approved.record.validate_binding(
-            registry,
-            reports,
-        )?;
+        approved.record.validate_binding(registry, reports)?;
 
-        if approved.record.report_boundary
-            != reports.checkpoint().next_report().get()
-        {
+        if approved.record.report_boundary != reports.checkpoint().next_report().get() {
             return Err(PlanckError::InvalidState(
                 "paper approval has stale report boundary",
             ));
@@ -391,33 +348,24 @@ impl PaperClaims {
             });
         }
 
-        if wire_id <= self.highest_claimed_id()
-            || wire_id <= venue_high_water
-        {
+        if wire_id <= self.highest_claimed_id() || wire_id <= venue_high_water {
             return Err(PlanckError::InvalidState(
                 "paper client order ID already consumed or out of order",
             ));
         }
 
-        let book = ReconciledBook::rebuild(
-            registry,
-            reports,
-        )?;
+        let book = ReconciledBook::rebuild(registry, reports)?;
 
         // Initial pilot policy: only one unresolved
         // submission is permitted per paper session.
         for client_id in self.claims.keys() {
-            let prior = book.get(*client_id).ok_or(
-                PlanckError::InvalidState(
-                    "claim references missing reconciled order",
-                ),
-            )?;
+            let prior = book.get(*client_id).ok_or(PlanckError::InvalidState(
+                "claim references missing reconciled order",
+            ))?;
 
             if !matches!(
                 prior.status(),
-                OrderStatus::Filled
-                    | OrderStatus::Cancelled
-                    | OrderStatus::Rejected
+                OrderStatus::Filled | OrderStatus::Cancelled | OrderStatus::Rejected
             ) {
                 return Err(PlanckError::InvalidState(
                     "unresolved earlier paper claim blocks submission",
@@ -425,11 +373,9 @@ impl PaperClaims {
             }
         }
 
-        let selected = book.get(wire_id).ok_or(
-            PlanckError::InvalidState(
-                "paper order is not registered",
-            ),
-        )?;
+        let selected = book
+            .get(wire_id)
+            .ok_or(PlanckError::InvalidState("paper order is not registered"))?;
 
         if selected.status() != OrderStatus::Created {
             return Err(PlanckError::InvalidState(
@@ -446,9 +392,7 @@ impl PaperClaims {
             claimed_ms: now_ms,
         };
 
-        let bytes = serde_json::to_vec(
-            &JournalRecord::Claim(claim.clone()),
-        )?;
+        let bytes = serde_json::to_vec(&JournalRecord::Claim(Box::new(claim.clone())))?;
 
         self.storage.append(&bytes)?;
 
@@ -473,7 +417,8 @@ impl PaperClaims {
     ) -> Result<(), PlanckError> {
         self.ensure_healthy()?;
 
-        let state = self.claims
+        let state = self
+            .claims
             .get_mut(&wire_client_id)
             .ok_or(PlanckError::InvalidState(
                 "write outcome has no durable claim",
@@ -485,12 +430,10 @@ impl PaperClaims {
             ));
         }
 
-        let bytes = serde_json::to_vec(
-            &JournalRecord::Outcome {
-                wire_client_id,
-                outcome,
-            },
-        )?;
+        let bytes = serde_json::to_vec(&JournalRecord::Outcome {
+            wire_client_id,
+            outcome,
+        })?;
 
         self.storage.append(&bytes)?;
 

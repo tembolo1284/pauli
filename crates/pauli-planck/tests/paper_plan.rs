@@ -6,13 +6,10 @@ use std::time::Duration;
 
 use common::{Fixture, TestDirectory};
 
-use pauli_core::venue::{
-    ExecutionEnvironment, ExecutionScope, VenueId,
-};
+use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
 
 use pauli_planck::{
-    ClientIds, OrderRegistry, PaperPlan, PlanckError,
-    ReportCheckpoint, ReportJournal,
+    ClientIds, OrderRegistry, PaperPlan, PlanckError, ReportCheckpoint, ReportJournal,
 };
 
 use planck_wire::VenueMessage;
@@ -32,8 +29,7 @@ fn exact_confirmation_produces_approval() {
     let digest = plan.digest().to_owned();
     let confirmation = plan.confirmation();
 
-    let approved =
-        plan.approve(&confirmation).unwrap();
+    let approved = plan.approve(&confirmation).unwrap();
 
     assert_eq!(approved.wire_client_id(), id);
     assert_eq!(approved.digest(), digest);
@@ -76,15 +72,7 @@ fn zero_and_excessive_lifetimes_are_rejected() {
     let id = fixture.register("paper-001");
 
     for lifetime in [0, 30_001] {
-        assert!(
-            PaperPlan::prepare(
-                &fixture.registry,
-                &fixture.reports,
-                id,
-                lifetime,
-            )
-            .is_err()
-        );
+        assert!(PaperPlan::prepare(&fixture.registry, &fixture.reports, id, lifetime,).is_err());
     }
 }
 
@@ -94,13 +82,7 @@ fn expired_plan_cannot_be_approved() {
 
     let id = fixture.register("paper-001");
 
-    let plan = PaperPlan::prepare(
-        &fixture.registry,
-        &fixture.reports,
-        id,
-        10,
-    )
-    .unwrap();
+    let plan = PaperPlan::prepare(&fixture.registry, &fixture.reports, id, 10).unwrap();
 
     let confirmation = plan.confirmation();
 
@@ -116,15 +98,7 @@ fn expired_plan_cannot_be_approved() {
 fn unregistered_order_cannot_be_planned() {
     let fixture = Fixture::new();
 
-    assert!(
-        PaperPlan::prepare(
-            &fixture.registry,
-            &fixture.reports,
-            999,
-            30_000,
-        )
-        .is_err()
-    );
+    assert!(PaperPlan::prepare(&fixture.registry, &fixture.reports, 999, 30_000,).is_err());
 }
 
 #[test]
@@ -133,21 +107,9 @@ fn observed_order_cannot_receive_new_plan() {
 
     let id = fixture.register("paper-001");
 
-    fixture.record(
-        VenueMessage::OrderAccepted(
-            common::accepted(id, 55),
-        ),
-    );
+    fixture.record(VenueMessage::OrderAccepted(common::accepted(id, 55)));
 
-    assert!(
-        PaperPlan::prepare(
-            &fixture.registry,
-            &fixture.reports,
-            id,
-            30_000,
-        )
-        .is_err()
-    );
+    assert!(PaperPlan::prepare(&fixture.registry, &fixture.reports, id, 30_000,).is_err());
 }
 
 #[test]
@@ -160,15 +122,10 @@ fn different_orders_have_different_digests() {
     let first_plan = fixture.plan(first);
     let second_plan = fixture.plan(second);
 
-    assert_ne!(
-        first_plan.digest(),
-        second_plan.digest()
-    );
+    assert_ne!(first_plan.digest(), second_plan.digest());
 
     assert!(matches!(
-        second_plan.approve(
-            &first_plan.confirmation(),
-        ),
+        second_plan.approve(&first_plan.confirmation(),),
         Err(PlanckError::ApprovalMismatch)
     ));
 }
@@ -188,42 +145,19 @@ fn offline_simulation_cannot_prepare_paper_plan() {
 
     let client_id = NonZeroU16::new(7).unwrap();
 
-    let ids = ClientIds::create(
-        &directory.join("ids.journal"),
-        scope.clone(),
-        client_id,
-    )
-    .unwrap();
+    let ids = ClientIds::create(&directory.join("ids.journal"), scope.clone(), client_id).unwrap();
 
-    let checkpoint = ReportCheckpoint::new(
-        scope,
-        client_id,
-        NonZeroU64::MIN,
-        NonZeroU64::MIN,
-    )
-    .unwrap();
+    let checkpoint =
+        ReportCheckpoint::new(scope, client_id, NonZeroU64::MIN, NonZeroU64::MIN).unwrap();
 
-    let reports = ReportJournal::create(
-        &directory.join("reports.journal"),
-        &ids,
-        &checkpoint,
-    )
-    .unwrap();
+    let reports =
+        ReportJournal::create(&directory.join("reports.journal"), &ids, &checkpoint).unwrap();
 
-    let registry = OrderRegistry::create(
-        &directory.join("orders.journal"),
-        &ids,
-        &reports,
-    )
-    .unwrap();
+    let registry =
+        OrderRegistry::create(&directory.join("orders.journal"), &ids, &reports).unwrap();
 
     assert!(matches!(
-        PaperPlan::prepare(
-            &registry,
-            &reports,
-            1,
-            30_000,
-        ),
+        PaperPlan::prepare(&registry, &reports, 1, 30_000,),
         Err(PlanckError::InvalidScope)
     ));
 }

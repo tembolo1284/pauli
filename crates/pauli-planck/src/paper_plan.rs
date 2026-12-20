@@ -11,8 +11,7 @@ use pauli_core::lifecycle::OrderStatus;
 use pauli_core::venue::ExecutionEnvironment;
 
 use crate::{
-    OrderBinding, OrderRegistry, PlanckError,
-    ReconciledBook, ReportCheckpoint, ReportJournal,
+    OrderBinding, OrderRegistry, PlanckError, ReconciledBook, ReportCheckpoint, ReportJournal,
 };
 
 pub const MAX_PLAN_LIFETIME_MS: u64 = 30_000;
@@ -31,17 +30,12 @@ pub(crate) struct SessionIdentity {
 }
 
 impl SessionIdentity {
-    pub(crate) fn new(
-        checkpoint: &ReportCheckpoint,
-    ) -> Result<Self, PlanckError> {
+    pub(crate) fn new(checkpoint: &ReportCheckpoint) -> Result<Self, PlanckError> {
         let scope = checkpoint.scope();
 
         crate::validate_scope(scope)?;
 
-        if !matches!(
-            scope.environment(),
-            ExecutionEnvironment::Paper
-        ) {
+        if !matches!(scope.environment(), ExecutionEnvironment::Paper) {
             return Err(PlanckError::InvalidScope);
         }
 
@@ -70,21 +64,16 @@ pub(crate) struct PlanRecord {
 
 impl PlanRecord {
     pub(crate) fn digest(&self) -> Result<String, PlanckError> {
-        digest(
-            b"pauli-planck-paper-plan-v1",
-            &serde_json::to_vec(self)?,
-        )
+        digest(b"pauli-planck-paper-plan-v1", &serde_json::to_vec(self)?)
     }
 
-    pub(crate) fn validate_time(
-        &self,
-        now_ms: u64,
-    ) -> Result<(), PlanckError> {
+    pub(crate) fn validate_time(&self, now_ms: u64) -> Result<(), PlanckError> {
         if self.version != PLAN_VERSION {
             return Err(PlanckError::ApprovalMismatch);
         }
 
-        let lifetime = self.expires_ms
+        let lifetime = self
+            .expires_ms
             .checked_sub(self.created_ms)
             .ok_or(PlanckError::ApprovalMismatch)?;
 
@@ -110,13 +99,12 @@ impl PlanRecord {
     ) -> Result<(), PlanckError> {
         registry.validate_reports(reports)?;
 
-        if self.identity
-            != SessionIdentity::new(reports.checkpoint())?
-        {
+        if self.identity != SessionIdentity::new(reports.checkpoint())? {
             return Err(PlanckError::IdentityMismatch);
         }
 
-        let binding = registry.get(self.wire_client_id)
+        let binding = registry
+            .get(self.wire_client_id)
             .ok_or(PlanckError::InvalidState(
                 "paper plan references an unregistered order",
             ))?;
@@ -126,8 +114,7 @@ impl PlanRecord {
         }
 
         if self.report_boundary < binding.first_report()
-            || self.report_boundary
-                > reports.checkpoint().next_report().get()
+            || self.report_boundary > reports.checkpoint().next_report().get()
         {
             return Err(PlanckError::InvalidState(
                 "invalid paper plan report boundary",
@@ -154,27 +141,17 @@ impl PaperPlan {
         wire_client_id: u64,
         lifetime_ms: u64,
     ) -> Result<Self, PlanckError> {
-        if lifetime_ms == 0
-            || lifetime_ms > MAX_PLAN_LIFETIME_MS
-        {
-            return Err(PlanckError::InvalidState(
-                "invalid paper plan lifetime",
-            ));
+        if lifetime_ms == 0 || lifetime_ms > MAX_PLAN_LIFETIME_MS {
+            return Err(PlanckError::InvalidState("invalid paper plan lifetime"));
         }
 
-        let identity =
-            SessionIdentity::new(reports.checkpoint())?;
+        let identity = SessionIdentity::new(reports.checkpoint())?;
 
-        let book = ReconciledBook::rebuild(
-            registry,
-            reports,
-        )?;
+        let book = ReconciledBook::rebuild(registry, reports)?;
 
-        let order = book.get(wire_client_id).ok_or(
-            PlanckError::InvalidState(
-                "paper order is not registered",
-            ),
-        )?;
+        let order = book
+            .get(wire_client_id)
+            .ok_or(PlanckError::InvalidState("paper order is not registered"))?;
 
         if order.status() != OrderStatus::Created {
             return Err(PlanckError::InvalidState(
@@ -193,8 +170,7 @@ impl PaperPlan {
             identity,
             wire_client_id,
             binding_digest: binding_digest(order.binding())?,
-            report_boundary:
-                reports.checkpoint().next_report().get(),
+            report_boundary: reports.checkpoint().next_report().get(),
             created_ms,
             expires_ms,
         };
@@ -226,10 +202,7 @@ impl PaperPlan {
 
     /// Convert exact local operator confirmation into an
     /// expiring, single-use in-memory authorization.
-    pub fn approve(
-        self,
-        confirmation: &str,
-    ) -> Result<ApprovedPaperPlan, PlanckError> {
+    pub fn approve(self, confirmation: &str) -> Result<ApprovedPaperPlan, PlanckError> {
         let now_ms = unix_millis()?;
 
         self.record.validate_time(now_ms)?;
@@ -266,10 +239,7 @@ impl ApprovedPaperPlan {
         self.record.expires_ms
     }
 
-    pub(crate) fn validate_at(
-        &self,
-        now_ms: u64,
-    ) -> Result<(), PlanckError> {
+    pub(crate) fn validate_at(&self, now_ms: u64) -> Result<(), PlanckError> {
         self.record.validate_time(self.approved_ms)?;
         self.record.validate_time(now_ms)?;
 
@@ -290,23 +260,16 @@ pub(crate) fn unix_millis() -> Result<u64, PlanckError> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| PlanckError::ClockFailure)?;
 
-    u64::try_from(duration.as_millis())
-        .map_err(|_| PlanckError::ClockFailure)
+    u64::try_from(duration.as_millis()).map_err(|_| PlanckError::ClockFailure)
 }
 
-fn binding_digest(
-    binding: &OrderBinding,
-) -> Result<String, PlanckError> {
-    let bytes =
-        serde_json::to_vec(&binding.to_record())?;
+fn binding_digest(binding: &OrderBinding) -> Result<String, PlanckError> {
+    let bytes = serde_json::to_vec(&binding.to_record())?;
 
     digest(b"pauli-planck-order-binding-v1", &bytes)
 }
 
-fn digest(
-    domain: &[u8],
-    contents: &[u8],
-) -> Result<String, PlanckError> {
+fn digest(domain: &[u8], contents: &[u8]) -> Result<String, PlanckError> {
     let mut hasher = Sha256::new();
 
     hasher.update(domain);

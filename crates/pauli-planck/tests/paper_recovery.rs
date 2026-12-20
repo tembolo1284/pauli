@@ -3,23 +3,18 @@ mod common;
 use std::fs;
 
 use common::{
-    Fixture, TIMEOUT, TOKEN, client_id,
-    expect_no_more_bytes, read_login, read_order,
-    scope, send_login, spawn_venue,
+    Fixture, TIMEOUT, TOKEN, client_id, expect_no_more_bytes, read_login, read_order, scope,
+    send_login, spawn_venue,
 };
 
 use pauli_planck::{
-    ClientIds, OrderRegistry, PaperClaims, PaperPlan,
-    PaperWriteOutcome, PlanckError, ReportJournal,
-    TcpSession,
+    ClientIds, OrderRegistry, PaperClaims, PaperPlan, PaperWriteOutcome, PlanckError,
+    ReportJournal, TcpSession,
 };
 
 use planck_wire::VenueMessage;
 
-fn submit_without_response(
-    fixture: &mut Fixture,
-    id: u64,
-) {
+fn submit_without_response(fixture: &mut Fixture, id: u64) {
     let approval = fixture.approve(id);
 
     let (address, venue) = spawn_venue(move |mut stream| {
@@ -43,25 +38,20 @@ fn submit_without_response(
     )
     .unwrap();
 
-    let result = session.submit_paper(
-        &fixture.registry,
-        &fixture.reports,
-        &mut fixture.claims,
-        approval,
-    )
-    .unwrap();
+    let result = session
+        .submit_paper(
+            &fixture.registry,
+            &fixture.reports,
+            &mut fixture.claims,
+            approval,
+        )
+        .unwrap();
 
-    assert_eq!(
-        result.outcome,
-        PaperWriteOutcome::WriteCompleted
-    );
+    assert_eq!(result.outcome, PaperWriteOutcome::WriteCompleted);
 
     assert!(result.persistence.is_ok());
 
-    assert!(
-        session.receive(&mut fixture.reports)
-            .is_err()
-    );
+    assert!(session.receive(&mut fixture.reports).is_err());
 
     assert!(!session.is_open());
 
@@ -90,32 +80,15 @@ fn durable_claim_survives_complete_restart() {
     drop(reports);
     drop(ids);
 
-    let ids = ClientIds::recover(
-        &directory.join("ids.journal"),
-        scope(),
-        client_id(),
-    )
-    .unwrap();
+    let ids = ClientIds::recover(&directory.join("ids.journal"), scope(), client_id()).unwrap();
 
-    let reports = ReportJournal::recover(
-        &directory.join("reports.journal"),
-        &ids,
-    )
-    .unwrap();
+    let reports = ReportJournal::recover(&directory.join("reports.journal"), &ids).unwrap();
 
-    let registry = OrderRegistry::recover(
-        &directory.join("orders.journal"),
-        &ids,
-        &reports,
-    )
-    .unwrap();
+    let registry =
+        OrderRegistry::recover(&directory.join("orders.journal"), &ids, &reports).unwrap();
 
-    let mut claims = PaperClaims::recover(
-        &directory.join("claims.journal"),
-        &registry,
-        &reports,
-    )
-    .unwrap();
+    let mut claims =
+        PaperClaims::recover(&directory.join("claims.journal"), &registry, &reports).unwrap();
 
     assert!(claims.is_claimed(id));
 
@@ -124,18 +97,11 @@ fn durable_claim_survives_complete_restart() {
         Some(PaperWriteOutcome::WriteCompleted)
     );
 
-    let plan = PaperPlan::prepare(
-        &registry,
-        &reports,
-        id,
-        30_000,
-    )
-    .unwrap();
+    let plan = PaperPlan::prepare(&registry, &reports, id, 30_000).unwrap();
 
     let confirmation = plan.confirmation();
 
-    let approval =
-        plan.approve(&confirmation).unwrap();
+    let approval = plan.approve(&confirmation).unwrap();
 
     let (address, venue) = spawn_venue(move |mut stream| {
         read_login(&mut stream);
@@ -145,23 +111,13 @@ fn durable_claim_survives_complete_restart() {
         expect_no_more_bytes(&mut stream);
     });
 
-    let mut session = TcpSession::connect(
-        address,
-        &ids,
-        Some(reports.checkpoint()),
-        TOKEN,
-        TIMEOUT,
-    )
-    .unwrap();
+    let mut session =
+        TcpSession::connect(address, &ids, Some(reports.checkpoint()), TOKEN, TIMEOUT).unwrap();
 
     assert!(
-        session.submit_paper(
-            &registry,
-            &reports,
-            &mut claims,
-            approval,
-        )
-        .is_err()
+        session
+            .submit_paper(&registry, &reports, &mut claims, approval,)
+            .is_err()
     );
 
     assert_eq!(claims.len(), 1);
@@ -191,25 +147,14 @@ fn recovered_unresolved_claim_blocks_new_identifier() {
 
     drop(claims);
 
-    let mut claims = PaperClaims::recover(
-        &directory.join("claims.journal"),
-        &registry,
-        &reports,
-    )
-    .unwrap();
+    let mut claims =
+        PaperClaims::recover(&directory.join("claims.journal"), &registry, &reports).unwrap();
 
-    let plan = PaperPlan::prepare(
-        &registry,
-        &reports,
-        second,
-        30_000,
-    )
-    .unwrap();
+    let plan = PaperPlan::prepare(&registry, &reports, second, 30_000).unwrap();
 
     let confirmation = plan.confirmation();
 
-    let approved =
-        plan.approve(&confirmation).unwrap();
+    let approved = plan.approve(&confirmation).unwrap();
 
     let (address, venue) = spawn_venue(|mut stream| {
         read_login(&mut stream);
@@ -219,23 +164,13 @@ fn recovered_unresolved_claim_blocks_new_identifier() {
         expect_no_more_bytes(&mut stream);
     });
 
-    let mut session = TcpSession::connect(
-        address,
-        &ids,
-        Some(reports.checkpoint()),
-        TOKEN,
-        TIMEOUT,
-    )
-    .unwrap();
+    let mut session =
+        TcpSession::connect(address, &ids, Some(reports.checkpoint()), TOKEN, TIMEOUT).unwrap();
 
     assert!(
-        session.submit_paper(
-            &registry,
-            &reports,
-            &mut claims,
-            approved,
-        )
-        .is_err()
+        session
+            .submit_paper(&registry, &reports, &mut claims, approved,)
+            .is_err()
     );
 
     assert!(claims.is_claimed(first));
@@ -259,14 +194,9 @@ fn recovered_claim_without_outcome_still_blocks_send() {
     //
     // The original working journal remains untouched.
     // This models a crash before outcome persistence.
-    let original = fs::read(
-        fixture.directory.join("claims.journal"),
-    )
-    .unwrap();
+    let original = fs::read(fixture.directory.join("claims.journal")).unwrap();
 
-    let lines: Vec<&[u8]> = original
-        .split_inclusive(|byte| *byte == b'\n')
-        .collect();
+    let lines: Vec<&[u8]> = original.split_inclusive(|byte| *byte == b'\n').collect();
 
     assert_eq!(lines.len(), 3);
 
@@ -275,17 +205,12 @@ fn recovered_claim_without_outcome_still_blocks_send() {
     prefix.extend_from_slice(lines[0]);
     prefix.extend_from_slice(lines[1]);
 
-    let crash_path =
-        fixture.directory.join("crash-prefix.journal");
+    let crash_path = fixture.directory.join("crash-prefix.journal");
 
     fs::write(&crash_path, &prefix).unwrap();
 
-    let mut recovered = PaperClaims::recover(
-        &crash_path,
-        &fixture.registry,
-        &fixture.reports,
-    )
-    .unwrap();
+    let mut recovered =
+        PaperClaims::recover(&crash_path, &fixture.registry, &fixture.reports).unwrap();
 
     assert!(recovered.is_claimed(id));
     assert_eq!(recovered.write_outcome(id), None);
@@ -312,13 +237,14 @@ fn recovered_claim_without_outcome_still_blocks_send() {
     .unwrap();
 
     assert!(
-        session.submit_paper(
-            &fixture.registry,
-            &fixture.reports,
-            &mut recovered,
-            approval,
-        )
-        .is_err()
+        session
+            .submit_paper(
+                &fixture.registry,
+                &fixture.reports,
+                &mut recovered,
+                approval,
+            )
+            .is_err()
     );
 
     assert!(recovered.is_claimed(id));
@@ -366,20 +292,12 @@ fn changed_claim_bytes_are_rejected() {
 
     let index = bytes.len() - 2;
 
-    bytes[index] = if bytes[index] == b'1' {
-        b'2'
-    } else {
-        b'1'
-    };
+    bytes[index] = if bytes[index] == b'1' { b'2' } else { b'1' };
 
     fs::write(&path, &bytes).unwrap();
 
     assert!(matches!(
-        PaperClaims::recover(
-            &path,
-            &registry,
-            &reports,
-        ),
+        PaperClaims::recover(&path, &registry, &reports,),
         Err(PlanckError::CorruptJournal(_))
     ));
 
@@ -392,23 +310,11 @@ fn missing_claim_history_cannot_be_replaced_after_reports() {
 
     let id = fixture.register("paper-001");
 
-    fixture.record(
-        VenueMessage::OrderAccepted(
-            common::accepted(id, 55),
-        ),
-    );
+    fixture.record(VenueMessage::OrderAccepted(common::accepted(id, 55)));
 
-    let replacement =
-        fixture.directory.join("replacement-claims.journal");
+    let replacement = fixture.directory.join("replacement-claims.journal");
 
-    assert!(
-        PaperClaims::create(
-            &replacement,
-            &fixture.registry,
-            &fixture.reports,
-        )
-        .is_err()
-    );
+    assert!(PaperClaims::create(&replacement, &fixture.registry, &fixture.reports,).is_err());
 
     assert!(!replacement.exists());
 }
