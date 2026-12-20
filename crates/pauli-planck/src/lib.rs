@@ -1,11 +1,9 @@
 //! Planck paper execution foundations.
 //!
-//! This crate translates approved order representations into
-//! Planck wire messages and supplies durable identifier mapping
-//! and report recovery primitives.
+//! Provides exact wire translation, durable identifier mapping,
+//! session recovery, report persistence, and limited TCP I/O.
 //!
-//! It does not open a connection, submit orders, authorize
-//! trading, or automatically resend uncertain requests.
+//! No order submission or cancellation transmission is provided.
 
 #![forbid(unsafe_code)]
 
@@ -16,12 +14,19 @@ use std::io;
 use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, VenueId};
 
 pub mod client_ids;
+pub mod framing;
 pub mod order_entry;
+pub mod report_journal;
 pub mod session;
+pub mod tcp;
+
+mod storage;
 
 pub use client_ids::ClientIds;
 pub use order_entry::{PlanckAdapter, SymbolBinding};
+pub use report_journal::{RecordedReport, ReportJournal};
 pub use session::{ReportCheckpoint, ReportCursor};
+pub use tcp::{ObservedMessage, TcpSession};
 
 #[derive(Debug)]
 pub enum PlanckError {
@@ -35,6 +40,8 @@ pub enum PlanckError {
     JournalCapacity,
     JournalPoisoned,
     IdentifierExhausted,
+    LoginRefused(planck_wire::LoginRejectReason),
+    Wire(planck_wire::WireError),
     Io(io::Error),
     Serialization(serde_json::Error),
 }
@@ -70,16 +77,22 @@ impl fmt::Display for PlanckError {
                 )
             }
             Self::CorruptJournal(reason) => {
-                write!(f, "client ID journal corruption: {reason}")
+                write!(f, "journal corruption: {reason}")
             }
             Self::JournalCapacity => {
-                write!(f, "client ID journal capacity reached")
+                write!(f, "journal capacity reached")
             }
             Self::JournalPoisoned => {
-                write!(f, "client ID journal requires recovery")
+                write!(f, "journal requires recovery")
             }
             Self::IdentifierExhausted => {
                 write!(f, "numeric identifier space exhausted")
+            }
+            Self::LoginRefused(reason) => {
+                write!(f, "Planck login refused: {reason:?}")
+            }
+            Self::Wire(error) => {
+                write!(f, "Planck wire failure: {error}")
             }
             Self::Io(error) => write!(f, "I/O failure: {error}"),
             Self::Serialization(error) => {
@@ -92,10 +105,17 @@ impl fmt::Display for PlanckError {
 impl Error for PlanckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::Wire(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Serialization(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+impl From<planck_wire::WireError> for PlanckError {
+    fn from(error: planck_wire::WireError) -> Self {
+        Self::Wire(error)
     }
 }
 

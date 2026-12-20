@@ -2,161 +2,394 @@
 
 ## 1. Purpose
 
-This document records what Pauli does today, what it
-deliberately does not do yet, and the order in which the gaps
-are expected to close.
+This document records Pauli's implemented capabilities,
+limitations, development priorities, and operational milestones.
 
-It is the single home for limitations. Other documents link
-here instead of repeating them.
+Pauli is the durable execution gateway connecting strategy
+proposals and risk approvals with execution destinations.
 
 ## 2. Status Definitions
 
 | Status | Meaning |
-|--------|---------|
-| Implemented | Code exists and has tests |
-| Unexercised | Implemented, never run against the real venue |
-| Planned | Designed in outline, no code |
+|---|---|
+| Implemented | Implementation and test coverage exist |
+| Offline validated | Exercised using synthetic data or local fixtures |
+| Unexercised | Implemented but not exercised against the intended venue |
+| Planned | Not yet implemented |
 
-## 3. Current State
+Offline validation is not equivalent to live trading readiness.
+
+## 3. Core Execution Capabilities
 
 | Capability | Status |
-|------------|--------|
-| Order types, lifecycle, deduplication | Implemented |
-| P1 codec, journal, locking, restart | Implemented |
-| Coordinator and deterministic replay | Implemented |
-| Coinbase Ed25519 authentication | Implemented |
-| Public product and top-of-book reads | Implemented |
-| Account, order, and fill history reads | Implemented |
-| Order lookup and client-order-ID search | Implemented |
-| Submission response classification | Implemented |
-| Execution normalization and cumulative check | Implemented |
-| Recovery checkpoints | Implemented |
-| Intent, exact decimals, preflight | Implemented |
-| Coinbase order preview and preview evidence | Implemented |
-| Plans, operator approval, one-send claims | Implemented |
-| Portfolio locking | Implemented |
-| Live submission | Unexercised |
-| Order monitoring | Unexercised |
-| Supervised cancellation | Unexercised |
-| Terminal reconciliation | Unexercised |
-| Durable completion records | Implemented |
-| Continuously running execution service | Planned |
-| riskrt, Dirac, ferrumdesk, Planck, Maxwell integration | Planned |
+|---|---|
+| Exact quantities and prices | Implemented |
+| Order lifecycle and execution deduplication | Implemented |
+| Durable journal and deterministic recovery | Implemented |
+| Instrument metadata validation | Implemented |
+| Execution scope and venue identity | Implemented |
+| Intent fingerprints and approvals | Implemented |
+| Durable one-send claims | Implemented |
+| Uncertain submission recovery | Implemented |
+| Supervised cancellation | Implemented |
+| Terminal execution reconciliation | Implemented |
+| Durable completion evidence | Implemented |
+| Recovery-aware admission | Implemented |
 
-## 4. Known Limitations
+The execution lifecycle must remain independent of strategy,
+valuation, and authoritative portfolio accounting.
 
-### 4.1 Scope
+## 4. Coinbase Destination
 
-- One order at a time per portfolio.
-- Spot only. Post-only GTC limit buys of BTC-USD, ETH-USD, or
-  SOL-USD, with limit-price notional between 1 and 25 USD.
-- No sells, market orders, order replacement, or amendment.
-- No trade corrections or execution busts.
-- No multi-leg coordination.
+### 4.1 Existing Capabilities
 
-### 4.2 Authorization
+- Ed25519 authentication.
+- Public product and top-of-book observations.
+- Authenticated account and historical order reads.
+- Exact order preparation and venue previews.
+- Separate read-only and trading credentials.
+- Supervised, feature-gated order submission.
+- Portfolio locking.
+- Durable submission claims.
+- Accepted, declined and uncertain outcome classification.
+- Targeted order monitoring.
+- Supervised cancellation.
+- Terminal fill and commission reconciliation.
+- Recovery-aware portfolio admission.
 
-- Risk approval is a local record. There is no authenticated
-  riskrt contract.
-- Operator confirmation is an audit record, not cryptographic
-  identity.
-- Approval consumption, revocation, and replay protection
-  beyond the client-order-ID claim are not implemented.
+The production submission path has not yet been exercised
+by a completed real-money pilot.
 
-### 4.3 Admission and Recovery
+### 4.2 First Live Pilot
 
-- A completion record does not release the next-order gate.
-  After one live attempt, another attempt for the same
-  portfolio is refused until the policy is extended.
-- The uncertain-submission recovery workflow is manual.
-- The supervised workflow does not write a running core
-  journal. The terminal checkpoint is reconstructed afterward.
-- Monitoring is a single observation per command. There is no
-  background supervision.
+The initial pilot remains a narrowly scoped single spot order.
 
-### 4.4 Accounting
+Pilot preparation must independently confirm:
 
-- Balances are checked, not reserved.
-- The fee buffer is a configured allowance, checked against a
-  preview estimate. It is not a verified fee schedule.
-- Commissions are compared numerically. Fee currency, cash
-  movement, wallet balances, and P&L are not reconciled.
-- Nothing is posted to ferrumdesk.
+- Newly issued credentials and appropriate account permissions.
+- No Transfer permission.
+- Matching read-only and trading portfolio scopes.
+- Available balance and adequate fee allowance.
+- Product trading status and exact instrument increments.
+- Passing local preflight.
+- Passing Coinbase preview.
+- No unresolved historical execution claims.
+- Exact, expiring operator approval.
 
-### 4.5 Storage
+The proposed pilot limit-price notional is up to 25 USD,
+subject to the implemented safeguards and venue requirements.
 
-- No journal rotation, compaction, tail repair, or replication.
-- Loss of a complete final journal frame is undetectable from
-  the file alone.
-- Checksums detect modification and are not signatures.
-- Directory-entry durability is implemented on Unix only.
-- Locks coordinate cooperating Pauli processes only.
+The intended product must be chosen explicitly by the operator
+when preparing the actual order.
 
-### 4.6 Engineering
+The pilot must not be submitted automatically as part of
+development, integration tests, or restart recovery.
 
-- No service binary or command-line tool. Workflows run as
-  examples.
-- Blocking HTTP only.
-- No continuous integration and no pinned toolchain.
-- One intermittent test race. See [Testing](testing.md).
+Successful submission must be followed by observation,
+reconciliation and durable completion evidence.
 
-## 5. Next Milestones
+### 4.3 Coinbase Pilot Completion Criteria
 
-In intended order:
+- Exactly one authorized submission attempt.
+- Durable submission claim and send-start evidence.
+- Correct venue order identity.
+- Preserved submission outcome.
+- Observed and reconciled execution status.
+- Verified terminal checkpoint when the order becomes terminal.
+- No duplicate submission following restart.
+- No unrelated external account activity initiated by Pauli.
 
-1. First supervised real-order pilot, restricted to a
-   separately authorized single spot order.
-2. Recovery-aware portfolio admission, so that verified
-   completion can release the next-order gate.
-3. Controlled sequential order execution.
-4. Complete uncertain-submission recovery workflow.
-5. Background monitoring and reconciliation supervision.
-6. Authenticated riskrt integration.
-7. Execution accounting integration with ferrumdesk.
-8. Dirac proposal consumption.
-9. Multi-leg execution coordination, with temporary exposure
-   limits and hedge completion.
-10. Crypto derivative execution adapters.
-11. Operational deployment through Faraday.
+A resting limit order may remain open or receive no fill.
 
-## 6. Engineering Backlog
+Cancellation, if needed, is a separately authorized operation.
 
-Smaller items that do not belong to a milestone:
+## 5. Planck Paper Destination
 
-- Isolate the subprocess lock test to remove the test race.
-- Add a continuous integration workflow and a
-  `rust-toolchain.toml`.
-- Inject write and synchronization failures into journal
-  tests.
-- Add property-based tests for the codec, the decimal parser,
-  and the journal reader.
-- Promote the examples that operators depend on into a single
-  command-line tool with stable arguments.
-- Use Planck as a controlled destination for integration
-  tests, so the submission path can be exercised without
-  Coinbase.
+Planck provides a controlled execution destination for testing
+failure handling, recovery, partial fills and cancellation.
 
-## 7. Design Direction for the Service
+### 5.1 Adapter Foundations
 
-The execution service should favor predictable ownership and
-recoverability over concurrency.
+The initial adapter uses the authoritative `planck-wire` crate
+from the Planck repository.
 
-- A single owner of mutable execution state.
-- Bounded command and observation queues.
-- Venue I/O on separate tasks.
-- Explicit backpressure and controlled shutdown.
-- Durable recovery before accepting new execution work.
+Capabilities established by the first adapter batch:
 
-Asynchronous or lower-latency paths come after the execution
-invariants are preserved under the simpler model.
+- Paper and offline execution scope isolation.
+- Configured numeric symbol mappings.
+- Exact instrument units and metadata versions.
+- Checked quantity and price conversion.
+- Day limit order encoding.
+- Durable numeric client order ID allocation.
+- Session identity validation.
+- Replay gap and epoch-change detection.
+- Report cursor advancement after successful persistence.
 
-A multi-leg proposal is not an atomic venue order. Execution
-of one leg can create material exposure before another
-completes, and Pauli must represent each leg's approved,
-submitted, executed, and remaining quantity explicitly.
+The Planck adapter does not enable the Coinbase live-trading
+feature.
 
-## 8. Related Documentation
+### 5.2 Session and Report Infrastructure
+
+The second adapter batch adds:
+
+- Bounded binary TCP framing.
+- Complete venue message decoding.
+- Append-only execution report storage.
+- Chained SHA-256 record checksums.
+- Exclusive cooperative writer ownership.
+- Recovery of the next report sequence.
+- Explicit loopback TCP login.
+- Heartbeat transmission.
+- Report observation and durable persistence.
+- Session closure after malformed input or persistence failure.
+- Mock venue integration tests.
+- Offline report recovery demonstration.
+
+These modules preserve raw venue observations.
+
+They do not yet reconcile those observations against approved
+order quantities, accepted venue order identities, or economic
+portfolio state.
+
+### 5.3 Next Planck Milestones
+
+1. Normalize accepted and rejected order reports.
+2. Maintain durable internal-to-venue order identity bindings.
+3. Normalize executions and verify remaining quantities.
+4. Verify cancellation quantities and terminal state.
+5. Bind report processing to the core order coordinator.
+6. Persist paper execution claims before transmission.
+7. Implement supervised paper order submission.
+8. Implement supervised paper cancellation.
+9. Exercise partial-fill and cancellation races.
+10. Validate deterministic restart and reconnect recovery.
+
+No order submission or cancellation transmission is exposed
+by the current Planck TCP session interface.
+
+### 5.4 End-to-End Paper Acceptance Scenario
+
+The target integration scenario is:
+
+1. Create and approve an order for ten lots.
+2. Allocate its durable numeric client order ID.
+3. Persist the one-send claim.
+4. Submit one Planck limit order.
+5. Observe acceptance.
+6. Execute four lots.
+7. Request cancellation of the remaining six lots.
+8. Observe confirmed cancellation.
+9. Reconcile all execution reports.
+10. Restart the execution gateway.
+11. Reconstruct the same economic and terminal order state.
+
+The final recovered result must contain:
+
+- Original quantity: ten lots.
+- Executed quantity: four lots.
+- Cancelled quantity: six lots.
+- Open quantity: zero.
+- No duplicate executions.
+- No duplicate submission.
+
+The current report recovery demonstration tests the observation
+and persistence subset of this scenario using fictional reports.
+
+## 6. riskrt Integration
+
+riskrt owns portfolio risk state, pre-trade limits, reservations,
+approval decisions, exposure and future margin requirements.
+
+Pauli owns execution admission and execution state.
+
+The standalone integration under `integrations/riskrt` provides
+a foundation for approval handoff.
+
+Remaining integration work includes:
+
+- Production authorization contract.
+- Durable binding of approval to execution scope.
+- Reservation consumption.
+- Reservation retention while execution is uncertain.
+- Terminal execution feedback.
+- Idempotent downstream application.
+- Restart reconciliation across both systems.
+
+Local operator approval must not be represented as authenticated
+riskrt authorization.
+
+## 7. Downstream Execution Consumers
+
+### 7.1 ferrumdesk
+
+ferrumdesk will consume verified execution events for:
+
+- Execution accounting.
+- Trade blotters.
+- Position and cash reporting.
+- Commission reporting.
+- Operator investigation.
+
+Pauli must retain stable execution identifiers so that repeated
+delivery does not duplicate accounting entries.
+
+### 7.2 ferrumlog
+
+ferrumlog will aggregate:
+
+- Execution lifecycle events.
+- Submission decisions.
+- Recovery and reconciliation events.
+- Operational failures.
+- Audit and diagnostic information.
+
+The centralized logging system is not a replacement for Pauli's
+authoritative local execution journal.
+
+### 7.3 Dirac
+
+Dirac will produce versioned strategy proposals.
+
+It must not bypass riskrt or submit directly to Coinbase.
+
+Pauli must execute only instructions that have passed the
+applicable authorization and destination checks.
+
+### 7.4 Maxwell
+
+Maxwell will supply market-state observations for:
+
+- Pre-trade checks.
+- Price collars.
+- Market data freshness.
+- Execution context.
+- Paper venue integration.
+
+Market data observation is not proof that a particular order
+was accepted or executed.
+
+## 8. Multi-Leg Execution
+
+Future relative-value strategies will require support for:
+
+- Spot and derivative exposure.
+- Parent and child execution intentions.
+- Independent destination orders.
+- Temporary unhedged exposure.
+- Partial fills and rejected legs.
+- Relative execution progress.
+- Approved hedge completion.
+- Collateral and margin considerations.
+
+Multi-leg execution is not inherently atomic.
+
+An uncertain leg must be reconciled before compensating
+instructions can be authorized.
+
+Hedge quantities must remain within explicit risk approval.
+
+## 9. Infrastructure and Deployment
+
+Faraday will provide reproducible integration and deployment
+infrastructure.
+
+Target scenarios include:
+
+- Local Planck and Pauli integration.
+- Maxwell market data integration.
+- Controlled process termination.
+- Recovery after network disconnection.
+- Durable artifact collection.
+- Downstream execution replay.
+- Duplicate delivery and idempotency tests.
+- Isolated paper and live environments.
+
+Live credentials must remain outside packaged source,
+container images, and test artifacts.
+
+## 10. Known Limitations
+
+### 10.1 Execution
+
+- Supervised single-order execution remains the initial focus.
+- No autonomous strategy execution.
+- No complete multi-leg execution coordinator.
+- No production derivative execution adapter.
+- No automatic submission retry after uncertainty.
+
+### 10.2 Planck Transport
+
+- Loopback TCP only.
+- No production endpoint authentication.
+- No automatic heartbeat scheduler.
+- No automatic reconnection.
+- No order transmission in the current TCP interface.
+- No automatic recovery across venue epoch changes.
+- No automatic recovery of missing report history.
+
+A blocking socket timeout applies to individual socket
+operations rather than a strict total message deadline.
+
+### 10.3 Persistence
+
+- Bounded journals.
+- No automatic rotation or compaction.
+- No automatic truncation repair.
+- Cooperative file locking.
+- Directory-entry synchronization intended for Unix.
+- One authoritative journal location per execution identity.
+- Checksums are not cryptographic writer authentication.
+- Complete final-record deletion cannot be independently
+  detected without external evidence.
+
+### 10.4 Accounting
+
+- Authoritative portfolio state is external to Pauli.
+- Full cross-system accounting reconciliation is not complete.
+- Fee handling must preserve exact venue evidence.
+- Downstream consumer acknowledgments require explicit tracking.
+
+## 11. Validation
+
+Standard workspace validation:
+
+    cargo fmt --all
+
+    cargo check --offline \
+        --workspace \
+        --all-targets \
+        --locked
+
+    cargo test --offline \
+        --workspace \
+        --locked
+
+    cargo clippy --offline \
+        --workspace \
+        --all-targets \
+        --locked \
+        -- -D warnings
+
+Planck-specific validation:
+
+    cargo test --offline \
+        -p pauli-planck \
+        --locked
+
+    cargo run --offline \
+        -p pauli-planck \
+        --example report_recovery \
+        --locked
+
+Coinbase feature validation must remain part of regression tests.
+
+Compiling with the live-trading feature does not authorize
+submission.
+
+## 12. Related Documentation
 
 - [Architecture](architecture.md)
+- [Persistence](persistence.md)
 - [Operations](operations.md)
 - [Testing](testing.md)
+- [Supervised Execution](supervised-execution.md)
