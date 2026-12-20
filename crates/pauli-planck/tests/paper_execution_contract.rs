@@ -2,13 +2,13 @@
 mod contract;
 
 use contract::{
-    CANCEL_LOTS, MAKER_LOTS, PRICE_TICKS, TAKER_LOTS,
-    verify_maker_working, verify_partial, verify_terminal,
+    CANCEL_LOTS, MAKER_LOTS, PRICE_TICKS, TAKER_LOTS, verify_maker_working, verify_partial,
+    verify_terminal,
 };
 
 use planck_wire::{
-    CancelReason, CancelRejected, Canceled, Executed,
-    Liquidity, OrderAccepted, RejectCode, VenueMessage,
+    CancelReason, CancelRejected, Canceled, Executed, Liquidity, OrderAccepted, RejectCode,
+    VenueMessage,
 };
 
 const MAKER_ID: u64 = 101;
@@ -59,26 +59,16 @@ fn taker() -> Vec<VenueMessage> {
     ]
 }
 
-fn change_fill(
-    reports: &mut [VenueMessage],
-    change: impl FnOnce(&mut Executed),
-) {
-    let VenueMessage::Executed(execution) =
-        &mut reports[1]
-    else {
+fn change_fill(reports: &mut [VenueMessage], change: impl FnOnce(&mut Executed)) {
+    let VenueMessage::Executed(execution) = &mut reports[1] else {
         panic!("fictional execution missing");
     };
 
     change(execution);
 }
 
-fn change_cancel(
-    reports: &mut [VenueMessage],
-    change: impl FnOnce(&mut Canceled),
-) {
-    let VenueMessage::Canceled(cancelled) =
-        &mut reports[2]
-    else {
+fn change_cancel(reports: &mut [VenueMessage], change: impl FnOnce(&mut Canceled)) {
+    let VenueMessage::Canceled(cancelled) = &mut reports[2] else {
         panic!("fictional cancellation missing");
     };
 
@@ -89,10 +79,7 @@ fn change_cancel(
 fn maker_must_be_accepted_before_taker_submission() {
     let reports = maker();
 
-    assert_eq!(
-        verify_maker_working(&reports[..1], 1).unwrap(),
-        MAKER_ID,
-    );
+    assert_eq!(verify_maker_working(&reports[..1], 1).unwrap(), MAKER_ID,);
 
     assert!(verify_maker_working(&reports[..0], 1).is_err());
     assert!(verify_maker_working(&reports[..2], 1).is_err());
@@ -104,25 +91,13 @@ fn valid_match_and_terminal_receipt() {
     let maker_reports = maker();
     let taker_reports = taker();
 
-    let trade = verify_partial(
-        &maker_reports[..2],
-        &taker_reports,
-        1,
-        1,
-    )
-    .unwrap();
+    let trade = verify_partial(&maker_reports[..2], &taker_reports, 1, 1).unwrap();
 
     assert_eq!(trade.match_id, MATCH_ID);
     assert_eq!(trade.price_ticks, PRICE_TICKS);
     assert_eq!(trade.filled_lots, TAKER_LOTS);
 
-    let evidence = verify_terminal(
-        &maker_reports,
-        &taker_reports,
-        1,
-        1,
-    )
-    .unwrap();
+    let evidence = verify_terminal(&maker_reports, &taker_reports, 1, 1).unwrap();
 
     assert_eq!(evidence.trade, trade);
 
@@ -147,10 +122,7 @@ fn cross_client_match_id_disagreement_is_rejected() {
         fill.match_id += 1;
     });
 
-    assert!(
-        verify_terminal(&maker(), &other, 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&maker(), &other, 1, 1).is_err());
 }
 
 #[test]
@@ -161,10 +133,7 @@ fn price_disagreement_is_rejected() {
         fill.price += 1;
     });
 
-    assert!(
-        verify_terminal(&maker(), &other, 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&maker(), &other, 1, 1).is_err());
 }
 
 #[test]
@@ -175,15 +144,7 @@ fn quantity_and_leaves_disagreements_are_rejected() {
         fill.qty -= 1;
     });
 
-    assert!(
-        verify_terminal(
-            &maker(),
-            &wrong_quantity,
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&maker(), &wrong_quantity, 1, 1,).is_err());
 
     let mut wrong_leaves = maker();
 
@@ -191,15 +152,7 @@ fn quantity_and_leaves_disagreements_are_rejected() {
         fill.leaves += 1;
     });
 
-    assert!(
-        verify_terminal(
-            &wrong_leaves,
-            &taker(),
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&wrong_leaves, &taker(), 1, 1,).is_err());
 }
 
 #[test]
@@ -210,10 +163,7 @@ fn liquidity_roles_must_match() {
         fill.liquidity = Liquidity::Maker;
     });
 
-    assert!(
-        verify_terminal(&maker(), &other, 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&maker(), &other, 1, 1).is_err());
 }
 
 #[test]
@@ -224,10 +174,7 @@ fn foreign_execution_is_rejected() {
         fill.order_id = MAKER_ID;
     });
 
-    assert!(
-        verify_terminal(&maker(), &other, 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&maker(), &other, 1, 1).is_err());
 }
 
 #[test]
@@ -238,15 +185,7 @@ fn cancelled_quantity_and_identity_are_verified() {
         cancel.qty -= 1;
     });
 
-    assert!(
-        verify_terminal(
-            &wrong_quantity,
-            &taker(),
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&wrong_quantity, &taker(), 1, 1,).is_err());
 
     let mut foreign_cancel = maker();
 
@@ -254,15 +193,7 @@ fn cancelled_quantity_and_identity_are_verified() {
         cancel.order_id = TAKER_ID;
     });
 
-    assert!(
-        verify_terminal(
-            &foreign_cancel,
-            &taker(),
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&foreign_cancel, &taker(), 1, 1,).is_err());
 }
 
 #[test]
@@ -273,52 +204,29 @@ fn disconnect_cancellation_does_not_satisfy_contract() {
         cancel.reason = CancelReason::Disconnected;
     });
 
-    assert!(
-        verify_terminal(&reports, &taker(), 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&reports, &taker(), 1, 1).is_err());
 }
 
 #[test]
 fn cancellation_rejection_is_not_terminal_confirmation() {
     let mut reports = maker();
 
-    reports[2] =
-        VenueMessage::CancelRejected(CancelRejected {
-            reason: RejectCode::UnknownOrder,
-            order_id: MAKER_ID,
-        });
+    reports[2] = VenueMessage::CancelRejected(CancelRejected {
+        reason: RejectCode::UnknownOrder,
+        order_id: MAKER_ID,
+    });
 
-    assert!(
-        verify_terminal(&reports, &taker(), 1, 1)
-            .is_err()
-    );
+    assert!(verify_terminal(&reports, &taker(), 1, 1).is_err());
 }
 
 #[test]
 fn missing_or_additional_reports_fail_closed() {
     let reports = maker();
 
-    assert!(
-        verify_terminal(
-            &reports[..2],
-            &taker(),
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&reports[..2], &taker(), 1, 1,).is_err());
 
     let mut additional = reports.clone();
     additional.push(reports[2]);
 
-    assert!(
-        verify_terminal(
-            &additional,
-            &taker(),
-            1,
-            1,
-        )
-        .is_err()
-    );
+    assert!(verify_terminal(&additional, &taker(), 1, 1,).is_err());
 }

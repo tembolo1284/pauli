@@ -22,10 +22,7 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 impl LabInput {
-    pub fn parse(
-        args: impl IntoIterator<Item = String>,
-        token_input: &str,
-    ) -> io::Result<Self> {
+    pub fn parse(args: impl IntoIterator<Item = String>, token_input: &str) -> io::Result<Self> {
         let mut args = args.into_iter();
 
         let mode = match args.next().as_deref() {
@@ -33,9 +30,7 @@ impl LabInput {
             Some("recover") => Mode::Recover,
 
             _ => {
-                return Err(invalid(
-                    "expected execute or recover mode",
-                ));
+                return Err(invalid("expected execute or recover mode"));
             }
         };
 
@@ -45,9 +40,7 @@ impl LabInput {
             .parse::<SocketAddr>()
             .map_err(|_| invalid("invalid venue endpoint"))?;
 
-        if endpoint.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST)
-            || endpoint.port() == 0
-        {
+        if endpoint.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) || endpoint.port() == 0 {
             return Err(invalid(
                 "paper execution requires a concrete IPv4 loopback endpoint",
             ));
@@ -59,11 +52,10 @@ impl LabInput {
         );
 
         if !state_dir.is_absolute()
-            || state_dir.file_name().and_then(|name| name.to_str())
-                != Some("pauli-state")
-            || state_dir.components().any(|component| {
-                component == Component::ParentDir
-            })
+            || state_dir.file_name().and_then(|name| name.to_str()) != Some("pauli-state")
+            || state_dir
+                .components()
+                .any(|component| component == Component::ParentDir)
         {
             return Err(invalid(
                 "expected an absolute laboratory pauli-state directory",
@@ -90,11 +82,7 @@ impl LabInput {
             .and_then(|field| field.parse::<u64>().ok())
             .ok_or_else(|| invalid("invalid second synthetic token"))?;
 
-        if first == 0
-            || second == 0
-            || first == second
-            || fields.next().is_some()
-        {
+        if first == 0 || second == 0 || first == second || fields.next().is_some() {
             return Err(invalid("invalid synthetic token pair"));
         }
 

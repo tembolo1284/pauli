@@ -5,16 +5,8 @@ use std::path::Path;
 
 use input::{LabInput, Mode};
 
-fn parse(
-    mode: &str,
-    endpoint: &str,
-    directory: &str,
-    tokens: &str,
-) -> std::io::Result<LabInput> {
-    LabInput::parse(
-        [mode, endpoint, directory].map(str::to_owned),
-        tokens,
-    )
+fn parse(mode: &str, endpoint: &str, directory: &str, tokens: &str) -> std::io::Result<LabInput> {
+    LabInput::parse([mode, endpoint, directory].map(str::to_owned), tokens)
 }
 
 #[test]
@@ -69,13 +61,7 @@ fn non_loopback_destinations_are_rejected() {
         "localhost:9000",
     ] {
         assert!(
-            parse(
-                "execute",
-                endpoint,
-                "/tmp/fictional-run/pauli-state",
-                "7 8",
-            )
-            .is_err(),
+            parse("execute", endpoint, "/tmp/fictional-run/pauli-state", "7 8",).is_err(),
             "{endpoint}",
         );
     }
@@ -91,13 +77,7 @@ fn state_directory_must_be_explicit() {
         "/tmp/fictional-run/other-state",
     ] {
         assert!(
-            parse(
-                "execute",
-                "127.0.0.1:9000",
-                directory,
-                "7 8",
-            )
-            .is_err(),
+            parse("execute", "127.0.0.1:9000", directory, "7 8",).is_err(),
             "{directory}",
         );
     }
@@ -105,16 +85,7 @@ fn state_directory_must_be_explicit() {
 
 #[test]
 fn credentials_are_strictly_separated() {
-    for tokens in [
-        "",
-        "7",
-        "7 7",
-        "0 8",
-        "7 0",
-        "7 8 9",
-        "abc 8",
-        "7 -8",
-    ] {
+    for tokens in ["", "7", "7 7", "0 8", "7 0", "7 8 9", "abc 8", "7 -8"] {
         assert!(
             parse(
                 "execute",

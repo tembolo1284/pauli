@@ -6,9 +6,7 @@
 
 use std::io;
 
-use planck_wire::{
-    CancelReason, Executed, Liquidity, OrderAccepted, VenueMessage,
-};
+use planck_wire::{CancelReason, Executed, Liquidity, OrderAccepted, VenueMessage};
 
 pub const PRICE_TICKS: i32 = 10_004;
 pub const MAKER_LOTS: u32 = 10;
@@ -69,10 +67,7 @@ impl TerminalEvidence {
     }
 }
 
-fn require_acceptance(
-    message: VenueMessage,
-    expected_id: u64,
-) -> io::Result<OrderAccepted> {
+fn require_acceptance(message: VenueMessage, expected_id: u64) -> io::Result<OrderAccepted> {
     let VenueMessage::OrderAccepted(accepted) = message else {
         return Err(invalid("expected order acceptance"));
     };
@@ -117,20 +112,12 @@ fn require_execution(
 }
 
 /// The maker must be accepted before the taker is submitted.
-pub fn verify_maker_working(
-    reports: &[VenueMessage],
-    client_order_id: u64,
-) -> io::Result<u64> {
+pub fn verify_maker_working(reports: &[VenueMessage], client_order_id: u64) -> io::Result<u64> {
     let [accepted] = reports else {
-        return Err(invalid(
-            "expected exactly one maker acceptance report",
-        ));
+        return Err(invalid("expected exactly one maker acceptance report"));
     };
 
-    Ok(
-        require_acceptance(*accepted, client_order_id)?
-            .order_id,
-    )
+    Ok(require_acceptance(*accepted, client_order_id)?.order_id)
 }
 
 /// Verify one match across independent venue sessions.
@@ -144,51 +131,27 @@ pub fn verify_partial(
     taker_client_id: u64,
 ) -> io::Result<MatchedTrade> {
     let [maker_accepted, maker_executed] = maker_reports else {
-        return Err(invalid(
-            "expected maker acceptance and partial fill",
-        ));
+        return Err(invalid("expected maker acceptance and partial fill"));
     };
 
     let [taker_accepted, taker_executed] = taker_reports else {
-        return Err(invalid(
-            "expected taker acceptance and full fill",
-        ));
+        return Err(invalid("expected taker acceptance and full fill"));
     };
 
-    let maker = require_acceptance(
-        *maker_accepted,
-        maker_client_id,
-    )?;
+    let maker = require_acceptance(*maker_accepted, maker_client_id)?;
 
-    let taker = require_acceptance(
-        *taker_accepted,
-        taker_client_id,
-    )?;
+    let taker = require_acceptance(*taker_accepted, taker_client_id)?;
 
     if maker.order_id == taker.order_id {
-        return Err(invalid(
-            "maker and taker share a venue order ID",
-        ));
+        return Err(invalid("maker and taker share a venue order ID"));
     }
 
-    let maker_fill = require_execution(
-        *maker_executed,
-        maker,
-        Liquidity::Maker,
-        CANCEL_LOTS,
-    )?;
+    let maker_fill = require_execution(*maker_executed, maker, Liquidity::Maker, CANCEL_LOTS)?;
 
-    let taker_fill = require_execution(
-        *taker_executed,
-        taker,
-        Liquidity::Taker,
-        0,
-    )?;
+    let taker_fill = require_execution(*taker_executed, taker, Liquidity::Taker, 0)?;
 
     if maker_fill.match_id != taker_fill.match_id {
-        return Err(invalid(
-            "maker and taker match identifiers disagree",
-        ));
+        return Err(invalid("maker and taker match identifiers disagree"));
     }
 
     Ok(MatchedTrade {
@@ -210,8 +173,7 @@ pub fn verify_terminal(
     maker_client_id: u64,
     taker_client_id: u64,
 ) -> io::Result<TerminalEvidence> {
-    let Some((last, maker_prefix)) = maker_reports.split_last()
-    else {
+    let Some((last, maker_prefix)) = maker_reports.split_last() else {
         return Err(invalid("maker report history is empty"));
     };
 
@@ -223,9 +185,7 @@ pub fn verify_terminal(
     )?;
 
     let VenueMessage::Canceled(cancelled) = *last else {
-        return Err(invalid(
-            "expected explicit maker cancellation report",
-        ));
+        return Err(invalid("expected explicit maker cancellation report"));
     };
 
     if cancelled.order_id != trade.maker_order_id
@@ -233,17 +193,11 @@ pub fn verify_terminal(
         || cancelled.qty != CANCEL_LOTS
         || cancelled.timestamp == 0
     {
-        return Err(invalid(
-            "unexpected maker cancellation evidence",
-        ));
+        return Err(invalid("unexpected maker cancellation evidence"));
     }
 
-    if trade.filled_lots.checked_add(cancelled.qty)
-        != Some(MAKER_LOTS)
-    {
-        return Err(invalid(
-            "maker quantity conservation failed",
-        ));
+    if trade.filled_lots.checked_add(cancelled.qty) != Some(MAKER_LOTS) {
+        return Err(invalid("maker quantity conservation failed"));
     }
 
     Ok(TerminalEvidence {

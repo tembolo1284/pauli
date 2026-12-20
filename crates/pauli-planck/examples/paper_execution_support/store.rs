@@ -9,8 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pauli_planck::{
-    CancelClaims, ClientIds, OrderRegistry, PaperClaims,
-    PlanckError, ReportCheckpoint, ReportJournal, TcpSession,
+    CancelClaims, ClientIds, OrderRegistry, PaperClaims, PlanckError, ReportCheckpoint,
+    ReportJournal, TcpSession,
 };
 
 use planck_wire::{LoginRejectReason, VenueMessage};
@@ -57,22 +57,11 @@ pub fn connect<'a>(
             ));
         }
 
-        match TcpSession::connect(
-            address,
-            ids,
-            prior,
-            token,
-            timeout,
-        ) {
-            Err(PlanckError::LoginRefused(
-                LoginRejectReason::AlreadyLoggedIn,
-            )) => {
-                let remaining = deadline
-                    .saturating_duration_since(Instant::now());
+        match TcpSession::connect(address, ids, prior, token, timeout) {
+            Err(PlanckError::LoginRefused(LoginRejectReason::AlreadyLoggedIn)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
 
-                thread::sleep(
-                    Duration::from_millis(25).min(remaining),
-                );
+                thread::sleep(Duration::from_millis(25).min(remaining));
             }
 
             result => return result,
@@ -80,19 +69,13 @@ pub fn connect<'a>(
     }
 }
 
-pub fn require_ready(
-    session: &TcpSession<'_>,
-    expected_high_water: u64,
-) -> LabResult<()> {
+pub fn require_ready(session: &TcpSession<'_>, expected_high_water: u64) -> LabResult<()> {
     if !session.is_open()
         || !session.replay_complete()
         || session.idle_timeout_ms() != 0
         || session.venue_high_water() != expected_high_water
     {
-        return Err(invalid(
-            "paper venue session is not in the required state",
-        )
-        .into());
+        return Err(invalid("paper venue session is not in the required state").into());
     }
 
     Ok(())
@@ -101,12 +84,7 @@ pub fn require_ready(
 impl ClientStore {
     /// Create journals only after an authenticated fresh
     /// login has established the actual venue epoch.
-    pub fn create(
-        root: &Path,
-        role: Role,
-        address: SocketAddr,
-        token: u64,
-    ) -> LabResult<Self> {
+    pub fn create(root: &Path, role: Role, address: SocketAddr, token: u64) -> LabResult<Self> {
         let directory = root.join(role.directory());
 
         // Refuse an existing client directory. Never truncate
@@ -120,12 +98,7 @@ impl ClientStore {
         )?;
 
         let checkpoint = {
-            let mut session = connect(
-                address,
-                &ids,
-                None,
-                token,
-            )?;
+            let mut session = connect(address, &ids, None, token)?;
 
             require_ready(&session, 0)?;
 
@@ -136,23 +109,12 @@ impl ClientStore {
             checkpoint
         };
 
-        let reports = ReportJournal::create(
-            &directory.join("reports.journal"),
-            &ids,
-            &checkpoint,
-        )?;
+        let reports = ReportJournal::create(&directory.join("reports.journal"), &ids, &checkpoint)?;
 
-        let registry = OrderRegistry::create(
-            &directory.join("orders.journal"),
-            &ids,
-            &reports,
-        )?;
+        let registry = OrderRegistry::create(&directory.join("orders.journal"), &ids, &reports)?;
 
-        let submissions = PaperClaims::create(
-            &directory.join("claims.journal"),
-            &registry,
-            &reports,
-        )?;
+        let submissions =
+            PaperClaims::create(&directory.join("claims.journal"), &registry, &reports)?;
 
         let cancels = CancelClaims::create(
             &directory.join("cancels.journal"),
@@ -174,17 +136,11 @@ impl ClientStore {
     ///
     /// This function never creates missing journals and never
     /// creates a new submission or cancellation claim.
-    pub fn recover(
-        root: &Path,
-        role: Role,
-    ) -> LabResult<Self> {
+    pub fn recover(root: &Path, role: Role) -> LabResult<Self> {
         let directory = root.join(role.directory());
 
         if !fs::symlink_metadata(&directory)?.is_dir() {
-            return Err(invalid(
-                "invalid recovered client directory",
-            )
-            .into());
+            return Err(invalid("invalid recovered client directory").into());
         }
 
         for name in [
@@ -194,15 +150,8 @@ impl ClientStore {
             "claims.journal",
             "cancels.journal",
         ] {
-            if !fs::symlink_metadata(
-                directory.join(name),
-            )?
-            .is_file()
-            {
-                return Err(invalid(
-                    "missing or invalid required client journal",
-                )
-                .into());
+            if !fs::symlink_metadata(directory.join(name))?.is_file() {
+                return Err(invalid("missing or invalid required client journal").into());
             }
         }
 
@@ -212,22 +161,12 @@ impl ClientStore {
             role.client_id(),
         )?;
 
-        let reports = ReportJournal::recover(
-            &directory.join("reports.journal"),
-            &ids,
-        )?;
+        let reports = ReportJournal::recover(&directory.join("reports.journal"), &ids)?;
 
-        let registry = OrderRegistry::recover(
-            &directory.join("orders.journal"),
-            &ids,
-            &reports,
-        )?;
+        let registry = OrderRegistry::recover(&directory.join("orders.journal"), &ids, &reports)?;
 
-        let submissions = PaperClaims::recover(
-            &directory.join("claims.journal"),
-            &registry,
-            &reports,
-        )?;
+        let submissions =
+            PaperClaims::recover(&directory.join("claims.journal"), &registry, &reports)?;
 
         let cancels = CancelClaims::recover(
             &directory.join("cancels.journal"),
@@ -258,39 +197,24 @@ impl ClientStore {
 ///
 /// Its durable journal append must succeed before the
 /// experiment may advance to another execution action.
-pub fn receive_report(
-    session: &mut TcpSession<'_>,
-    reports: &mut ReportJournal,
-) -> LabResult<()> {
+pub fn receive_report(session: &mut TcpSession<'_>, reports: &mut ReportJournal) -> LabResult<()> {
     let observed = session.receive(reports)?;
 
     if !observed.message.is_report() {
-        return Err(invalid(
-            "unexpected non-report message during execution",
-        )
-        .into());
+        return Err(invalid("unexpected non-report message during execution").into());
     }
 
     let sequence = observed
         .persistence?
-        .ok_or_else(|| {
-            invalid("venue report was not durably appended")
-        })?;
+        .ok_or_else(|| invalid("venue report was not durably appended"))?;
 
     let last = reports
         .reports()
         .last()
-        .ok_or_else(|| {
-            invalid("durable report journal is empty")
-        })?;
+        .ok_or_else(|| invalid("durable report journal is empty"))?;
 
-    if last.sequence != sequence
-        || last.message != observed.message
-    {
-        return Err(invalid(
-            "durable report does not match the observation",
-        )
-        .into());
+    if last.sequence != sequence || last.message != observed.message {
+        return Err(invalid("durable report does not match the observation").into());
     }
 
     Ok(())
