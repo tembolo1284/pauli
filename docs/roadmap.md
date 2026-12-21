@@ -2,20 +2,21 @@
 
 ## 1. Mission
 
-Pauli is the durable execution gateway for the trading ecosystem.
+Pauli is the durable execution gateway for the trading
+ecosystem.
 
 It owns:
 
-- Order submission.
 - Execution authorization enforcement.
 - Venue connectivity.
+- Order submission.
 - Order lifecycle management.
-- Execution reconciliation.
 - Cancellation.
+- Execution reconciliation.
 - Restart and crash recovery.
 - Verified execution evidence.
 
-Pauli does not originate strategies, determine fair value,
+Pauli does not originate strategies, calculate fair value,
 or independently establish portfolio risk limits.
 
 ## 2. Ecosystem Responsibilities
@@ -29,9 +30,9 @@ or independently establish portfolio risk limits.
 | Pauli | Durable execution and reconciliation |
 | Planck | Matching engine and controlled execution venue |
 | Maxwell | Market-data ingestion and reconstruction |
-| ferrumdesk | Positions, accounting and execution reporting |
+| ferrumdesk | Positions, accounting and reporting |
 | ferrumlog | Structured operational and audit logging |
-| Faraday | Infrastructure, deployment and integration testing |
+| Faraday | Infrastructure and integration testing |
 
 Each project owns its authoritative state.
 
@@ -43,6 +44,7 @@ versioned contracts.
 ### Execution Core
 
 - Fixed-point quantities and prices.
+- Venue-neutral order representation.
 - Order lifecycle transitions.
 - Execution deduplication.
 - Durable journals.
@@ -54,40 +56,41 @@ versioned contracts.
 
 - Ed25519 authentication.
 - Public product discovery.
-- Market observations.
+- Public market observations.
 - Authenticated account observations.
 - Historical order and fill retrieval.
 - Targeted venue-order lookup.
 - Client-order-ID recovery.
 - Local preflight.
-- Venue order preview.
+- Venue preview.
 - Feature-gated live submission.
 - Targeted cancellation and monitoring.
 
 ### Supervised Execution
 
-- Exact-payload approval.
+- Exact-payload operator approval.
 - Approval expiry.
+- Budget-bound approvals.
 - Cooperative portfolio ownership.
 - Durable one-send claims.
 - Final account and product checks.
-- Accepted, declined and uncertain outcome classifications.
+- Accepted, declined and uncertain outcome classification.
 - Preservation of observed outcomes when persistence fails.
 - Historical monitoring independent of approval expiry.
 - Terminal settlement evidence.
 - Recovery-aware portfolio admission.
 
-Local operator authorization remains distinct from
+Local operator approval remains distinct from an
 authenticated external riskrt authorization.
 
 ### Planck Paper Execution
 
 - Binary order-entry protocol integration.
-- Durable client identity.
+- Durable client identities.
 - Session login and resume.
 - Monotonic client-order identifiers.
 - Durable submission and cancellation claims.
-- Report persistence and sequence validation.
+- Report persistence and sequencing.
 - Order registry.
 - Reconstructed execution state.
 - Same-epoch retained report recovery.
@@ -101,306 +104,327 @@ The demonstrated paper execution scenario established:
 - Identical execution and recovery receipts.
 - Zero submission or cancellation requests during recovery.
 
-### Client Interruption and Crash Laboratories
+Client interruption and abrupt process-failure laboratories
+exercise recovery of missing reports.
 
-The interruption and abrupt process-failure laboratories
-exercise recovery of missing venue reports.
+The abrupt-failure scenario requires independent market-data
+evidence before externally terminating the client process.
 
-The abrupt-failure scenario uses an independent UDP
-market-data observation to establish that an order is
-resting before terminating the client process.
+Planck-specific disconnect cancellation guarantees must not
+be assumed to apply to Coinbase.
 
-The intended terminal state is:
+## 4. Immediate Milestone: First Coinbase Pilot
 
-| Quantity | Lots |
-|----------|------|
-| Submitted | 10 |
-| Executed | 0 |
-| Cancelled | 10 |
-| Remaining open | 0 |
+This remains the highest development priority.
 
-Recovery must not resend the order.
+### 4.1 Scope
 
-The control client remains untouched.
-
-Only the affected report journal may grow during recovery.
-
-Independent verification must not mutate any journal.
-
-Planck-specific disconnect cancellation guarantees must
-not be assumed to apply to Coinbase.
-
-## 4. Immediate Milestone: Coinbase Pilot
-
-The first supervised real order is the current priority.
-
-Further broad infrastructure development should not
-unnecessarily delay this milestone once its specific
-readiness requirements have been satisfied.
-
-### 4.1 Pilot Scope
-
-- Single spot order.
+- One spot order.
 - BTC-USD or ETH-USD.
 - Post-only limit buy.
 - Good-till-cancelled behavior.
-- Exact quantity and limit price.
+- Exact quantity and price.
 - Explicit operator authorization.
-- No automatic replacement or resubmission.
+- Modeled total cash budget of at most 25 USD.
+- No automatic replacement, repricing or resubmission.
 
-The rehearsal supports up to 25 USD of modeled cash
-requirement, including the modeled fee reserve.
+The selected product and modeled cash budget are
+operator inputs.
 
-The precise budget and product are operator inputs.
+The pilot is an execution-system validation exercise,
+not a strategy recommendation.
 
-The 1% fee reserve is a conservative application policy,
-not a guaranteed fee schedule.
-
-### 4.2 Read-Only Account Preparation
+### 4.2 Read-Only Preparation
 
     chmod 600 .env_dev
 
     bash scripts/coinbase_pilot_readonly.sh BTC-USD
 
-The read-only preparation script verifies:
+Verify product observations, account availability,
+credential scope and local credential protection.
 
-- Public product observations.
-- View-only authentication.
-- Available account balances.
-- Credential file protection.
-- Git ignore and tracking status.
+A successful read-only observation is neither an
+authorization nor a reservation of funds.
 
-A successful observation does not authorize a trade.
-
-The Cargo offline option concerns dependency access.
-The Coinbase examples still make their intended
-runtime network requests.
-
-### 4.3 Budget-Based Preview
-
-The existing market_preview example supports
-explicit USD cash budgets.
-
-The sizing workflow:
-
-1. Observe the current instrument increments.
-2. Observe the current market.
-3. Select a passive limit under the application policy.
-4. Calculate the maximum eligible whole-lot quantity.
-5. Round limit notional upward to cents.
-6. Round the modeled fee reserve upward to cents.
-7. Check available quote currency.
-8. Request venue preview.
-9. Persist the resulting evidence.
-
-The order payload must remain unchanged after review.
-
-### 4.4 Authenticated Read-Only Rehearsal
-
-The pilot review module verifies retained preview
-integrity and exact cash requirements.
-
-The review is always OfflineOnly.
-
-The rehearsal launcher:
+### 4.3 Read-Only Execution Rehearsal
 
     bash scripts/coinbase_pilot_rehearsal.sh \
         BTC-USD 25.00 "$CLAIM_DIR" "$LOCK_DIR"
 
 The supplied claim and lock directories must be the
-persistent directories intended for real execution.
+canonical persistent directories intended for
+live execution.
 
-Never create alternative empty directories to bypass
-unresolved execution evidence.
+The rehearsal performs:
 
-The rehearsal:
+- Fresh budget-based preview.
+- Exact cash-requirement calculation.
+- Portfolio lease acquisition.
+- Durable admission inspection.
+- Scope and View-only permission verification.
+- Open-order checks.
+- Fresh preview of the unchanged payload.
+- Final snapshot validation.
+- Rehearsal report publication.
 
-- Precompiles both required Rust examples.
-- Collects fresh market-aware preview evidence.
-- Checks the modeled cash budget.
-- Acquires the portfolio lease.
-- Examines the live portfolio admission state.
-- Rejects unresolved local attempts.
-- Rejects previously claimed client-order identifiers.
-- Validates View-only credential scope.
-- Checks for existing open destination orders.
-- Requests a fresh preview of the unchanged payload.
-- Verifies available USD and modeled fees.
-- Exercises the existing final snapshot validator.
-- Saves a rehearsal report.
+The review is always OfflineOnly.
 
-The snapshot validator uses an in-memory OfflineOnly
-test approval and Simulator transport mode.
+No live approval, submission claim, cancellation
+claim or submission request is created.
 
-No submission transport is invoked.
+The portfolio lease may create a local lock file.
 
-No order or cancellation claim is created.
+### 4.4 Trading Key Verification
 
-The portfolio lock file may be created as part of
-cooperative portfolio ownership.
+After satisfactory read-only preparation, establish
+separate trading credentials.
 
-Rehearsal artifacts are retained under:
-
-    artifacts/coinbase-pilot-rehearsal/
-
-A successful report is observational evidence, not a
-live approval, reservation, or promise of execution.
-
-The new rehearsal requires validation against the
-actual Coinbase account.
-
-### 4.5 Trading Key Verification
-
-Only after the read-only preparations are satisfactory,
-prepare separate trading credentials.
-
-Required properties:
+The required policy is:
 
 - View permission.
 - Trade permission.
 - No Transfer permission.
-- Intended portfolio scope.
-- No credential reuse following exposure.
+- Same intended portfolio as the View-only key.
 
-Verify using:
+Run:
 
-    cargo run --offline --locked \
-        -p pauli-submit \
-        --features live-trading \
-        --example live_key_check \
-        -- .env_dev
+    bash scripts/coinbase_pilot_key_check.sh
 
-This command checks credentials and portfolio agreement.
-It does not request order creation.
+This invokes the existing read-only trading-key
+verification example.
 
-### 4.6 Exact Live Approval
+It does not create orders or approve execution.
 
-The live order must originate from a new, fresh preview.
+### 4.5 Budget-Bound Authorization
 
-A previous OfflineOnly review cannot be promoted into
-a SupervisedLive authorization.
+The budgeted approval contains:
 
-The supervised operator approval must bind:
+- Exact validated plan.
+- Operator audit label.
+- Approval timestamp.
+- Exact confirmation.
+- Integer-cent cash budget.
 
-- Exact product.
-- Exact side.
-- Exact base quantity.
-- Exact limit price.
-- Post-only behavior.
-- Portfolio identity.
+The confirmation binds both the existing plan digest
+and the selected cash budget.
+
+The original plan digest itself remains a digest of
+the plan. The cash cap is bound through the separate
+approval confirmation and retained approval record.
+
+These mechanisms provide local audit consistency,
+not cryptographic operator authentication.
+
+Historical approvals without a cash budget retain
+their original serialization and validation behavior.
+
+The dedicated budgeted pilot submission entry point
+rejects historical approvals lacking the cash cap.
+
+### 4.6 Cash-Requirement Policy
+
+The modeled reservation is calculated as:
+
+1. Exact quantity multiplied by exact limit price.
+2. Notional rounded upward to whole USD cents.
+3. Modeled 1% fee allowance rounded upward to cents.
+4. Sum of rounded notional and rounded allowance.
+
+The modeled reservation must not exceed the
+explicitly approved cash budget.
+
+Each retained or fresh preview must also provide:
+
+- Valid preview identity.
+- No explicit errors.
+- No explicit warnings.
+- Parseable, positive order total.
+- Parseable commission estimate.
+- Commission within the modeled allowance.
+- Preview total within the approved cash budget.
+
+Available USD must cover both the modeled reservation
+and the venue preview total.
+
+The modeled cash cap is not a guarantee of actual
+future venue fees or realized total debits.
+
+### 4.7 Pilot Preparation
+
+The dedicated preparation launcher accepts:
+
+    bash scripts/coinbase_pilot_prepare.sh \
+        --authorize-only PRODUCT BUDGET_USD OPERATOR_LABEL
+
+It builds the required examples before obtaining
+time-sensitive evidence.
+
+It then requests a new preview and displays:
+
+- Exact product and order payload.
+- Portfolio.
 - Client-order identity.
-- Retained execution units.
-- Preview evidence.
-- Plan digest.
-- Expiration.
-- Explicit operator confirmation.
+- Modeled cash requirement.
+- Approval expiration.
+- Exact operator confirmation.
 
-The rehearsal cash budget is not a new persisted
-live-order approval field.
+The operator must explicitly type the confirmation.
 
-The existing live adapter independently checks the
-approved notional, fee policy and current balances.
+No programmatic confirmation is permitted by the
+pilot authorization example.
 
-A successful rehearsal alone must never trigger submission.
+Preparation creates an approval but never invokes
+order creation.
 
-### 4.7 Live Submission
+### 4.8 Explicit Live Submission
 
-Before submission:
+The pilot_submit example is the dedicated strict
+budget-bound live entry point.
 
-- Verify current portfolio ownership.
-- Verify trading and read-only permissions.
-- Verify portfolio scope agreement.
-- Verify durable admission.
-- Verify current product status.
-- Verify current execution increments.
-- Verify available balance.
-- Verify passive limit behavior.
-- Obtain a clean fresh preview.
-- Verify approval freshness.
-- Persist the one-send claim.
-- Persist the send-start marker.
+It requires:
 
-Only the explicitly supervised submission path may
-invoke Coinbase order creation.
+- The explicit submission command.
+- A current SupervisedLive approval.
+- A bound cash budget.
+- Verified credentials.
+- The canonical claim and lock directories.
 
-Approval expiration requires fresh preparation.
+The actual execution path remains the existing
+supervised live adapter.
 
-It must not be bypassed by extending timestamps manually.
+The following validation checks occur:
 
-### 4.8 Post-Submission Monitoring
+1. Before creating the submission claim.
+2. After acquiring the durable claim.
+3. After synchronizing the send-start marker.
 
-An accepted order is not a confirmed fill.
+Budget and preview checks occur during every one
+of these phases for budget-bound approvals.
+
+A budget violation must prevent transport invocation.
+
+No existing claim may be deleted to permit
+another submission.
+
+An expired approval requires fresh preparation,
+not an extension of the stored timestamps.
+
+The first real submission remains pending
+successful readiness checks and explicit
+operator action.
+
+### 4.9 Post-Submission Processing
+
+An accepted order is not a completed execution.
 
 After acceptance:
 
 - Preserve the venue order identity.
-- Monitor observed order state.
+- Preserve the original durable claim.
+- Monitor order state.
 - Reconcile cumulative fills.
-- Preserve partial-fill state.
-- Verify terminal execution evidence.
-- Record durable completion.
+- Preserve partial-fill evidence.
+- Verify terminal settlement.
+- Record durable execution completion.
 
 If submission is uncertain:
 
-- Retain the original claim.
+- Keep the existing submission claim.
 - Reconcile by client-order identity.
 - Do not automatically retransmit.
 - Block incompatible new execution.
 
 If cancellation is separately authorized:
 
-- Target the saved venue order identifier.
-- Persist cancellation intent before transport.
-- Treat acknowledgement as provisional.
-- Continue observing terminal status and racing fills.
+- Target the saved venue order identity.
+- Persist cancellation intent first.
+- Classify the response conservatively.
+- Continue monitoring until terminal status.
+- Include fills racing with cancellation.
 
 ## 5. Execution Invariants
 
 1. Persist claims before transport.
-2. Never remove existing claims to enable another attempt.
-3. Treat ambiguous responses as uncertain.
+2. Never remove claims to enable another attempt.
+3. Treat ambiguous transport outcomes as uncertain.
 4. Never equate acceptance with execution.
 5. Never equate cancellation acknowledgement with cancellation.
-6. Independently reconcile all fills.
-7. Verify order, client, product and portfolio identity.
-8. Preserve cumulative quantity and value consistency.
-9. Preserve observed venue outcomes after storage failure.
+6. Independently reconcile cumulative execution.
+7. Verify client, order, product and portfolio identities.
+8. Preserve approved budget and exact-payload evidence.
+9. Preserve observed outcomes after storage failure.
 10. Recover durable state before admitting new execution.
-11. Never reuse a previously claimed client-order identity.
+11. Never reuse a claimed client-order identity.
 12. Never infer rejection from venue silence.
 13. Require explicit authorization for additional live actions.
-14. Never assume an offline demonstration authorizes a live trade.
+14. Never promote a rehearsal into live authorization.
 
 ## 6. Credential and Artifact Protection
 
 - Keep credentials outside Git.
 - Reject tracked credential files.
-- Use restricted file permissions.
-- Retain execution evidence in ignored artifact directories.
-- Do not print credential values.
-- Do not reuse exposed credentials.
-- Do not delete evidence to clear an admission failure.
+- Require restricted credential file permissions.
+- Keep execution artifacts ignored by Git.
+- Never expose credential values in diagnostic output.
+- Never reuse exposed credentials.
+- Preserve original attempt artifacts.
 
-A Git ignore check does not remove earlier commits.
+Git ignore rules do not remove earlier commits.
 
-Portfolio locks coordinate cooperating Pauli processes,
-not every application or manual account action.
+Portfolio locks coordinate cooperating processes,
+not external applications or manual account activity.
 
-## 7. Subsequent Development Priorities
+Do not create alternative empty claim directories
+to bypass existing execution evidence.
 
-### Priority 1: Complete the First Coinbase Pilot
+## 7. Validation
 
-- Validate the pilot rehearsal.
-- Verify actual account and product observations.
-- Verify a new trading key.
+Standard workspace:
+
+    cargo fmt --all
+
+    cargo check --offline --workspace --all-targets --locked
+
+    cargo test --offline --workspace --locked
+
+    cargo clippy --offline --workspace \
+        --all-targets --locked -- -D warnings
+
+Budgeted pilot tests:
+
+    cargo test --offline \
+        -p pauli-submit \
+        --features live-trading \
+        --test pilot_cash_cap \
+        --test pilot_budget_gate \
+        --test pilot_budget_claim \
+        --locked
+
+Python laboratories:
+
+    python3 -m unittest discover -s scripts/tests -v
+
+Building the live-trading feature does not itself
+authorize or execute an order.
+
+Routine validation must never invoke pilot_submit
+with real submission arguments.
+
+## 8. Development Priorities
+
+### Priority 1: Complete the Coinbase Pilot
+
+- Validate budget-bound approval and durable claim tests.
+- Complete authenticated read-only rehearsal.
+- Verify trading-key permissions and scope.
 - Prepare a fresh exact-payload approval.
 - Perform a separately authorized single-order submission.
-- Monitor and reconcile the order.
+- Monitor and reconcile the resulting execution.
 - Verify terminal completion and restart recovery.
 
-### Priority 2: Unified Execution Operations
+### Priority 2: Production Execution Lifecycle
 
-- Consolidated operational CLI.
+- Unified operational CLI.
 - Continuous execution supervisor.
 - Bounded command and observation queues.
 - Explicit backpressure.
@@ -415,34 +439,34 @@ not every application or manual account action.
 - Authentication of external approvals.
 - Durable single-use approval consumption.
 - Cash and inventory reservations.
-- Reservation lifecycle reconciliation.
+- Reservation reconciliation.
 - Exposure and position reconciliation.
 
-Offline integration does not establish production
-authorization.
+Existing offline integration does not establish
+production authorization.
 
 ### Priority 4: Market Data and Accounting
 
 - Validated Maxwell observations.
-- Sequence and freshness enforcement.
+- Market-data sequence and freshness enforcement.
 - Durable execution publication to ferrumdesk.
 - Cash, position and fee reconciliation.
 - Structured ferrumlog events.
-- Cross-project deployment through Faraday.
+- Faraday deployment and integration testing.
 
 ### Priority 5: Multi-Leg Execution
 
 - Strategy and individual leg identities.
-- Quantity and notional tracking per leg.
+- Exact quantity and notional tracking per leg.
 - Independent venue order identities.
 - Temporary unhedged exposure.
 - Partial-fill handling.
 - Hedge-completion instructions.
-- Riskrt exposure limits.
+- Riskrt limits and reservations.
 - Explicit recovery and unwind policies.
 
-Multi-leg execution is not atomic unless the destination
-provides an actual atomic execution guarantee.
+Multi-leg execution must not be presented as atomic
+without an actual venue atomicity guarantee.
 
 ### Priority 6: Crypto Derivatives
 
@@ -453,7 +477,7 @@ provides an actual atomic execution guarantee.
 - Derivative position reconciliation.
 - Basis and carry execution.
 
-Valuation belongs to ferrumquant.
+Valuation belongs to ferrumquant and cuPricer.
 
 Risk limits belong to riskrt.
 
@@ -461,18 +485,19 @@ Strategy selection belongs to Dirac.
 
 Execution belongs to Pauli.
 
-## 8. Known Limitations
+## 9. Known Limitations
 
-- The first supervised real Coinbase order is unexercised.
-- Rehearsal observations are sequential, not atomic.
+- The first real Coinbase submission remains unexercised.
+- Read-only observations are sequential, not atomic.
 - Read-only checks do not reserve funds.
-- Modeled fee reserves are not guaranteed commissions.
-- The rehearsal does not establish trading-key eligibility.
-- Authenticated production riskrt approval remains open.
+- Fee estimates do not guarantee realized commissions.
+- Operator authorization is local, not cryptographically authenticated.
+- Production authenticated riskrt approval remains open.
 - Production ferrumdesk integration remains open.
 - Background monitoring remains a future service milestone.
 - Integrity checksums are not cryptographic signatures.
-- Venue recovery semantics are not interchangeable.
+- Journal rotation, replication and automatic tail repair remain open.
+- Venue-specific recovery semantics are not interchangeable.
 
 Further failure testing includes:
 
@@ -480,16 +505,16 @@ Further failure testing includes:
 - Failure before outcome persistence.
 - Storage exhaustion.
 - Journal synchronization failure.
-- Report persistence interruption.
+- Process termination during report persistence.
 - Venue restart and epoch changes.
 - Report retention exhaustion.
 - Market-data sequence gaps.
 
-## 9. Engineering Principles
+## 10. Engineering Principles
 
 Prefer:
 
-- Single ownership of mutable state.
+- Single ownership of mutable execution state.
 - Explicit lifecycle transitions.
 - Fixed-point arithmetic.
 - Bounded resource use.
@@ -500,7 +525,7 @@ Prefer:
 
 Latency improvements must preserve these invariants.
 
-## 10. Documentation
+## 11. Documentation
 
 - [Architecture](architecture.md)
 - [Operations](operations.md)
@@ -510,6 +535,6 @@ Latency improvements must preserve these invariants.
 - [Supervised execution](supervised-execution.md)
 
 Maintain this roadmap and the consolidated execution
-guide rather than introducing separate documents for
-every experimental milestone.
+guide rather than introducing separate documents
+for every experimental milestone.
 

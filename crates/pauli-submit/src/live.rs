@@ -1,10 +1,11 @@
 //! Supervised live entry point.
 //!
-//! Uses separate read-only and trading keys for the same portfolio.
-//! Holds a cooperative portfolio lock through outcome persistence.
+//! Separate View-only and trading keys must target
+//! the same portfolio.
 //!
-//! The pilot refuses other unresolved local attempts and existing open
-//! destination orders. Verified completion permits a distinct fresh claim.
+//! Holds the portfolio lease through outcome persistence.
+//! Budget-bound approvals retain their cash cap throughout
+//! final validation.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ use crate::{SubmitError, failure, now_millis};
 
 pub use crate::trading::TradingKeyInfo;
 
-/// Read-only verification of both keys and their portfolio agreement.
+/// Read-only verification of both keys and portfolio agreement.
 pub fn check_trading_key(env_file: impl AsRef<Path>) -> Result<TradingKeyInfo, SubmitError> {
     let trading = TradingSession::from_env_file(env_file.as_ref())?;
 
@@ -55,8 +56,28 @@ pub fn check_trading_key(env_file: impl AsRef<Path>) -> Result<TradingKeyInfo, S
 
 /// This function can place a real order.
 ///
-/// It requires an unexpired SupervisedLive approval and persistent
-/// claim/lock directories. Do not call it for read-only testing.
+/// Intended for the initial budget-bound pilot.
+/// Legacy approvals are explicitly rejected here.
+pub fn execute_budgeted_live_once(
+    approved: ApprovedPlan,
+    env_file: impl AsRef<Path>,
+    claim_directory: impl AsRef<Path>,
+    lock_directory: impl AsRef<Path>,
+) -> Result<ExecutionReceipt, SubmitError> {
+    if approved.cash_budget_cents().is_none() {
+        return Err(failure(
+            "budget-bound live execution requires an explicit cash cap",
+        ));
+    }
+
+    execute_live_once(approved, env_file, claim_directory, lock_directory)
+}
+
+/// This function can place a real order.
+///
+/// It preserves the existing supervised execution API.
+/// Budget checks are applied whenever the approval binds
+/// a cash budget.
 pub fn execute_live_once(
     approved: ApprovedPlan,
     env_file: impl AsRef<Path>,
@@ -102,8 +123,6 @@ pub fn execute_live_once(
         phase: ValidationPhase::BeforeClaim,
     };
 
-    // Check before consuming the client ID claim, then the executor
-    // checks again after claiming and synchronizing the send marker.
     validator.check(&approved, TransportMode::Live, now_millis()?)?;
 
     let mut transport = LiveTransport {
@@ -154,22 +173,26 @@ impl FinalValidator for LiveValidator<'_> {
 
         match self.phase {
             ValidationPhase::BeforeClaim => {
-                check_new_attempt(&self.claim_directory, self.lease, approved)?
+                check_new_attempt(&self.claim_directory, self.lease, approved)?;
             }
 
-            ValidationPhase::Claimed => check_claimed_attempt(
-                &self.claim_directory,
-                self.lease,
-                approved,
-                AttemptState::ClaimOnly,
-            )?,
+            ValidationPhase::Claimed => {
+                check_claimed_attempt(
+                    &self.claim_directory,
+                    self.lease,
+                    approved,
+                    AttemptState::ClaimOnly,
+                )?;
+            }
 
-            ValidationPhase::Started => check_claimed_attempt(
-                &self.claim_directory,
-                self.lease,
-                approved,
-                AttemptState::SendStartedOutcomeMissing,
-            )?,
+            ValidationPhase::Started => {
+                check_claimed_attempt(
+                    &self.claim_directory,
+                    self.lease,
+                    approved,
+                    AttemptState::SendStartedOutcomeMissing,
+                )?;
+            }
 
             ValidationPhase::Complete => {
                 return Err(failure("live validation already completed"));
@@ -192,8 +215,6 @@ impl FinalValidator for LiveValidator<'_> {
             return Err(failure("read-only and trading portfolio scopes differ"));
         }
 
-        // The read-only collection proved its own scope. Trade
-        // permission comes from the separately authenticated trading key.
         collected.context.binding.can_trade = info.can_trade;
 
         collected.context.binding.can_transfer = info.can_transfer;
@@ -207,31 +228,39 @@ impl FinalValidator for LiveValidator<'_> {
             return Err(failure("fresh venue preview is not clean"));
         }
 
-        let limit = &approved.plan().payload()["order_configuration"]["limit_limit_gtc"];
+        // A budgeted approval must pass the same exact
+        // cost calculations during every validation phase.
+        let budgeted_cost = approved.budgeted_preview_cost(&preview)?;
 
-        let quantity = decimal_string(&limit["base_size"])?;
+        // Preserve the original commission check for
+        // approvals created through the legacy API.
+        if budgeted_cost.is_none() {
+            let limit = &approved.plan().payload()["order_configuration"]["limit_limit_gtc"];
 
-        let price = decimal_string(&limit["limit_price"])?;
+            let quantity = decimal_string(&limit["base_size"])?;
 
-        let notional = quantity.checked_mul(price).map_err(convert)?;
+            let price = decimal_string(&limit["limit_price"])?;
 
-        let allowed_fee = notional
-            .checked_mul(ExactDecimal::parse("0.01").map_err(convert)?)
+            let notional = quantity.checked_mul(price).map_err(convert)?;
+
+            let allowed_fee = notional
+                .checked_mul(ExactDecimal::parse("0.01").map_err(convert)?)
+                .map_err(convert)?;
+
+            let commission = ExactDecimal::parse(
+                preview
+                    .commission_total
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| failure("fresh commission estimate is unavailable"))?,
+            )
             .map_err(convert)?;
 
-        let commission = ExactDecimal::parse(
-            preview
-                .commission_total
-                .as_deref()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| failure("fresh commission estimate is unavailable"))?,
-        )
-        .map_err(convert)?;
-
-        if commission.compare(allowed_fee).map_err(convert)? == Ordering::Greater {
-            return Err(failure(
-                "fresh commission estimate exceeds 1% reserve policy",
-            ));
+            if commission.compare(allowed_fee).map_err(convert)? == Ordering::Greater {
+                return Err(failure(
+                    "fresh commission estimate exceeds 1% reserve policy",
+                ));
+            }
         }
 
         let book = self
@@ -244,7 +273,6 @@ impl FinalValidator for LiveValidator<'_> {
                 context: collected.context,
                 book,
             },
-
             policy: FinalPolicy {
                 max_snapshot_age_ms: 15_000,
                 max_book_age_ms: 5_000,
@@ -253,6 +281,18 @@ impl FinalValidator for LiveValidator<'_> {
         };
 
         validator.check(approved, mode, now_millis()?)?;
+
+        if let Some(cost) = budgeted_cost {
+            let available = validator
+                .snapshot
+                .context
+                .balances
+                .iter()
+                .find(|balance| balance.currency == "USD")
+                .ok_or_else(|| failure("missing USD balance"))?;
+
+            cost.check_available(&available.available)?;
+        }
 
         approved.validate(now_millis()?)?;
 
