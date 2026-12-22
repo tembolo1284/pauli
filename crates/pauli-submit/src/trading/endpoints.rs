@@ -10,23 +10,17 @@ use pauli_coinbase::reconciliation::order_lookup_path;
 
 pub(super) const HOST: &str = "api.coinbase.com";
 
-pub(super) const PERMISSIONS: &str =
-    "/api/v3/brokerage/key_permissions";
+pub(super) const PERMISSIONS: &str = "/api/v3/brokerage/key_permissions";
 
-pub(super) const HISTORY: &str =
-    "/api/v3/brokerage/orders/historical/batch";
+pub(super) const HISTORY: &str = "/api/v3/brokerage/orders/historical/batch";
 
-pub(super) const ORDERS: &str =
-    "/api/v3/brokerage/orders";
+pub(super) const ORDERS: &str = "/api/v3/brokerage/orders";
 
-pub(super) const CANCEL: &str =
-    "/api/v3/brokerage/orders/batch_cancel";
+pub(super) const CANCEL: &str = "/api/v3/brokerage/orders/batch_cancel";
 
-pub(super) const FILLS: &str =
-    "/api/v3/brokerage/orders/historical/fills";
+pub(super) const FILLS: &str = "/api/v3/brokerage/orders/historical/fills";
 
-pub(super) const LOOKUP_PREFIX: &str =
-    "/api/v3/brokerage/orders/historical/";
+pub(super) const LOOKUP_PREFIX: &str = "/api/v3/brokerage/orders/historical/";
 
 /// Determine whether a method and path are supported by the
 /// restricted execution transport.
@@ -35,18 +29,13 @@ pub(super) const LOOKUP_PREFIX: &str =
 ///
 /// Arbitrary endpoints, fund transfers, portfolio mutations and
 /// unsupported HTTP methods are forbidden.
-pub(super) fn allowed_request(
-    method: &str,
-    path: &str,
-) -> bool {
+pub(super) fn allowed_request(method: &str, path: &str) -> bool {
     match method {
         "GET" => {
             matches!(path, PERMISSIONS | HISTORY | FILLS)
                 || path
                     .strip_prefix(LOOKUP_PREFIX)
-                    .is_some_and(|id| {
-                        order_lookup_path(id).is_ok()
-                    })
+                    .is_some_and(|id| order_lookup_path(id).is_ok())
         }
 
         "POST" => matches!(path, ORDERS | CANCEL),
@@ -71,9 +60,7 @@ pub(super) fn endpoint_name(path: &str) -> &'static str {
 
         CANCEL => "batch-cancel",
 
-        _ if path.starts_with(LOOKUP_PREFIX) => {
-            "order-lookup"
-        }
+        _ if path.starts_with(LOOKUP_PREFIX) => "order-lookup",
 
         _ => "unsupported-endpoint",
     }

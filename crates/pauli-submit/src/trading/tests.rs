@@ -12,12 +12,12 @@ use serde_json::Value;
 
 use super::credentials::{Credentials, valid_key_id};
 use super::endpoints::{
-    CANCEL, FILLS, HISTORY, HOST, LOOKUP_PREFIX, ORDERS,
-    PERMISSIONS, allowed_request, endpoint_name,
+    CANCEL, FILLS, HISTORY, HOST, LOOKUP_PREFIX, ORDERS, PERMISSIONS, allowed_request,
+    endpoint_name,
 };
 use super::history::{
-    HISTORY_PAGE_SIZE, MAX_HISTORY_PAGES, HistoryOrder,
-    HistoryPage, terminal_order_status, verify_clear_history,
+    HISTORY_PAGE_SIZE, HistoryOrder, HistoryPage, MAX_HISTORY_PAGES, terminal_order_status,
+    verify_clear_history,
 };
 use super::permissions::TradingKeyInfo;
 use super::signing::sign_request;
@@ -31,11 +31,7 @@ fn order(id: &str, status: &str) -> HistoryOrder {
     }
 }
 
-fn page(
-    orders: Vec<HistoryOrder>,
-    has_next: bool,
-    cursor: Option<&str>,
-) -> HistoryPage {
+fn page(orders: Vec<HistoryOrder>, has_next: bool, cursor: Option<&str>) -> HistoryPage {
     HistoryPage {
         orders,
         has_next,
@@ -179,12 +175,7 @@ fn read_only_permissions_are_strict() {
 
 #[test]
 fn terminal_status_classification_is_conservative() {
-    for status in [
-        "FILLED",
-        "CANCELLED",
-        "EXPIRED",
-        "FAILED",
-    ] {
+    for status in ["FILLED", "CANCELLED", "EXPIRED", "FAILED"] {
         assert!(terminal_order_status(status));
     }
 
@@ -209,10 +200,7 @@ fn empty_complete_history_is_clear() {
     let result = verify_clear_history(|query| {
         calls += 1;
 
-        assert_eq!(
-            query,
-            &[("limit", HISTORY_PAGE_SIZE.to_string())]
-        );
+        assert_eq!(query, &[("limit", HISTORY_PAGE_SIZE.to_string())]);
 
         Ok(page(Vec::new(), false, None))
     });
@@ -249,13 +237,8 @@ fn nonterminal_order_blocks_admission() {
         "EDIT_QUEUED",
         "UNKNOWN_ORDER_STATUS",
     ] {
-        let result = verify_clear_history(|_| {
-            Ok(page(
-                vec![order("working-order", status)],
-                false,
-                None,
-            ))
-        });
+        let result =
+            verify_clear_history(|_| Ok(page(vec![order("working-order", status)], false, None)));
 
         assert!(result.is_err());
     }
@@ -282,19 +265,12 @@ fn pagination_is_followed_to_completion() {
                 assert_eq!(
                     query,
                     &[
-                        (
-                            "limit",
-                            HISTORY_PAGE_SIZE.to_string(),
-                        ),
+                        ("limit", HISTORY_PAGE_SIZE.to_string(),),
                         ("cursor", "next-page".to_owned()),
                     ]
                 );
 
-                Ok(page(
-                    vec![order("order-2", "CANCELLED")],
-                    false,
-                    None,
-                ))
+                Ok(page(vec![order("order-2", "CANCELLED")], false, None))
             }
             _ => panic!("unexpected additional page"),
         }
@@ -318,11 +294,7 @@ fn later_page_open_order_blocks_admission() {
                 Some("next-page"),
             ))
         } else {
-            Ok(page(
-                vec![order("order-2", "OPEN")],
-                false,
-                None,
-            ))
+            Ok(page(vec![order("order-2", "OPEN")], false, None))
         }
     });
 
@@ -332,26 +304,14 @@ fn later_page_open_order_blocks_admission() {
 
 #[test]
 fn missing_continuation_cursor_fails_closed() {
-    let result = verify_clear_history(|_| {
-        Ok(page(
-            vec![order("order-1", "FILLED")],
-            true,
-            None,
-        ))
-    });
+    let result = verify_clear_history(|_| Ok(page(vec![order("order-1", "FILLED")], true, None)));
 
     assert!(result.is_err());
 }
 
 #[test]
 fn empty_continuation_page_fails_closed() {
-    let result = verify_clear_history(|_| {
-        Ok(page(
-            Vec::new(),
-            true,
-            Some("next-page"),
-        ))
-    });
+    let result = verify_clear_history(|_| Ok(page(Vec::new(), true, Some("next-page"))));
 
     assert!(result.is_err());
 }
@@ -364,10 +324,7 @@ fn repeated_cursor_fails_closed() {
         calls += 1;
 
         Ok(page(
-            vec![order(
-                &format!("order-{calls}"),
-                "FILLED",
-            )],
+            vec![order(&format!("order-{calls}"), "FILLED")],
             true,
             Some("repeated-page"),
         ))
@@ -397,13 +354,7 @@ fn repeated_order_identity_fails_closed() {
 
 #[test]
 fn invalid_order_identity_fails_closed() {
-    let result = verify_clear_history(|_| {
-        Ok(page(
-            vec![order("", "FILLED")],
-            false,
-            None,
-        ))
-    });
+    let result = verify_clear_history(|_| Ok(page(vec![order("", "FILLED")], false, None)));
 
     assert!(result.is_err());
 }
@@ -444,10 +395,7 @@ fn page_limit_fails_closed() {
         calls += 1;
 
         Ok(page(
-            vec![order(
-                &format!("order-{calls}"),
-                "FILLED",
-            )],
+            vec![order(&format!("order-{calls}"), "FILLED")],
             true,
             Some(&format!("cursor-{calls}")),
         ))
@@ -461,12 +409,7 @@ fn page_limit_fails_closed() {
 fn oversized_history_page_fails_closed() {
     let result = verify_clear_history(|_| {
         let orders = (0..=HISTORY_PAGE_SIZE)
-            .map(|index| {
-                order(
-                    &format!("order-{index}"),
-                    "FILLED",
-                )
-            })
+            .map(|index| order(&format!("order-{index}"), "FILLED"))
             .collect();
 
         Ok(page(orders, false, None))
@@ -481,11 +424,7 @@ fn invalid_continuation_cursor_fails_closed() {
 
     for cursor in ["", oversized_cursor.as_str()] {
         let result = verify_clear_history(|_| {
-            Ok(page(
-                vec![order("order-1", "FILLED")],
-                true,
-                Some(cursor),
-            ))
+            Ok(page(vec![order("order-1", "FILLED")], true, Some(cursor)))
         });
 
         assert!(result.is_err());
@@ -494,27 +433,14 @@ fn invalid_continuation_cursor_fails_closed() {
 
 #[test]
 fn diagnostics_do_not_include_order_identifiers() {
-    assert_eq!(
-        endpoint_name(PERMISSIONS),
-        "key-permissions"
-    );
+    assert_eq!(endpoint_name(PERMISSIONS), "key-permissions");
+
+    assert_eq!(endpoint_name(HISTORY), "order-history");
+
+    assert_eq!(endpoint_name(FILLS), "fill-history");
 
     assert_eq!(
-        endpoint_name(HISTORY),
-        "order-history"
-    );
-
-    assert_eq!(
-        endpoint_name(FILLS),
-        "fill-history"
-    );
-
-    assert_eq!(
-        endpoint_name(
-            &format!(
-                "{LOOKUP_PREFIX}fictional-private-order"
-            )
-        ),
+        endpoint_name(&format!("{LOOKUP_PREFIX}fictional-private-order")),
         "order-lookup"
     );
 }
@@ -534,12 +460,7 @@ fn standalone_key_identifiers_remain_supported() {
 
 #[test]
 fn incomplete_history_schema_is_rejected() {
-    assert!(
-        serde_json::from_str::<HistoryPage>(
-            r#"{"orders":[]}"#
-        )
-        .is_err()
-    );
+    assert!(serde_json::from_str::<HistoryPage>(r#"{"orders":[]}"#).is_err());
 
     assert!(
         serde_json::from_str::<HistoryPage>(
@@ -556,25 +477,9 @@ fn incomplete_history_schema_is_rejected() {
 fn view_only_credentials_cannot_sign_order_mutations() {
     let credentials = fictional_credentials();
 
-    assert!(
-        sign_request(
-            &credentials,
-            "POST",
-            ORDERS,
-            true,
-        )
-        .is_err()
-    );
+    assert!(sign_request(&credentials, "POST", ORDERS, true,).is_err());
 
-    assert!(
-        sign_request(
-            &credentials,
-            "POST",
-            CANCEL,
-            true,
-        )
-        .is_err()
-    );
+    assert!(sign_request(&credentials, "POST", CANCEL, true,).is_err());
 
     assert!(
         sign_request(
@@ -591,82 +496,44 @@ fn view_only_credentials_cannot_sign_order_mutations() {
 fn jwt_signature_and_request_binding_are_valid() {
     let credentials = fictional_credentials();
 
-    let token = sign_request(
-        &credentials,
-        "GET",
-        PERMISSIONS,
-        true,
-    )
-    .expect("fictional token generation");
+    let token =
+        sign_request(&credentials, "GET", PERMISSIONS, true).expect("fictional token generation");
 
     let parts: Vec<_> = token.split('.').collect();
 
     assert_eq!(parts.len(), 3);
 
-    let header: Value = serde_json::from_slice(
-        &URL_SAFE_NO_PAD
-            .decode(parts[0])
-            .expect("decode JWT header"),
-    )
-    .expect("parse JWT header");
+    let header: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).expect("decode JWT header"))
+            .expect("parse JWT header");
 
-    let claims: Value = serde_json::from_slice(
-        &URL_SAFE_NO_PAD
-            .decode(parts[1])
-            .expect("decode JWT claims"),
-    )
-    .expect("parse JWT claims");
+    let claims: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).expect("decode JWT claims"))
+            .expect("parse JWT claims");
 
-    assert_eq!(
-        header["alg"].as_str(),
-        Some("EdDSA")
-    );
+    assert_eq!(header["alg"].as_str(), Some("EdDSA"));
 
-    assert_eq!(
-        header["typ"].as_str(),
-        Some("JWT")
-    );
+    assert_eq!(header["typ"].as_str(), Some("JWT"));
 
-    assert_eq!(
-        header["kid"].as_str(),
-        Some(credentials.key_id.as_str())
-    );
+    assert_eq!(header["kid"].as_str(), Some(credentials.key_id.as_str()));
 
-    assert_eq!(
-        claims["sub"].as_str(),
-        Some(credentials.key_id.as_str())
-    );
+    assert_eq!(claims["sub"].as_str(), Some(credentials.key_id.as_str()));
 
-    assert_eq!(
-        claims["iss"].as_str(),
-        Some("cdp")
-    );
+    assert_eq!(claims["iss"].as_str(), Some("cdp"));
 
-    let expected_uri =
-        format!("GET {HOST}{PERMISSIONS}");
+    let expected_uri = format!("GET {HOST}{PERMISSIONS}");
 
-    assert_eq!(
-        claims["uri"].as_str(),
-        Some(expected_uri.as_str())
-    );
+    assert_eq!(claims["uri"].as_str(), Some(expected_uri.as_str()));
 
-    let not_before = claims["nbf"]
-        .as_u64()
-        .expect("not-before timestamp");
+    let not_before = claims["nbf"].as_u64().expect("not-before timestamp");
 
-    let expiry = claims["exp"]
-        .as_u64()
-        .expect("expiry timestamp");
+    let expiry = claims["exp"].as_u64().expect("expiry timestamp");
 
     assert_eq!(expiry - not_before, 120);
 
-    let nonce = header["nonce"]
-        .as_str()
-        .expect("JWT nonce");
+    let nonce = header["nonce"].as_str().expect("JWT nonce");
 
-    let decoded_nonce = URL_SAFE_NO_PAD
-        .decode(nonce)
-        .expect("decode JWT nonce");
+    let decoded_nonce = URL_SAFE_NO_PAD.decode(nonce).expect("decode JWT nonce");
 
     assert_eq!(decoded_nonce.len(), 32);
 
@@ -674,20 +541,13 @@ fn jwt_signature_and_request_binding_are_valid() {
         .decode(parts[2])
         .expect("decode JWT signature");
 
-    let signature = Signature::from_slice(
-        &signature_bytes,
-    )
-    .expect("parse Ed25519 signature");
+    let signature = Signature::from_slice(&signature_bytes).expect("parse Ed25519 signature");
 
-    let signed_message =
-        format!("{}.{}", parts[0], parts[1]);
+    let signed_message = format!("{}.{}", parts[0], parts[1]);
 
     credentials
         .signing_key
         .verifying_key()
-        .verify_strict(
-            signed_message.as_bytes(),
-            &signature,
-        )
+        .verify_strict(signed_message.as_bytes(), &signature)
         .expect("verify Ed25519 signature");
 }

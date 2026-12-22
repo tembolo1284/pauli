@@ -33,9 +33,7 @@ pub(super) fn sign_request(
     path: &str,
     read_only: bool,
 ) -> Result<Zeroizing<String>, SubmitError> {
-    if !allowed_request(method, path)
-        || (read_only && method != "GET")
-    {
+    if !allowed_request(method, path) || (read_only && method != "GET") {
         return Err(failure("unsupported trading-key request"));
     }
 
@@ -47,8 +45,7 @@ pub(super) fn sign_request(
 
     let mut nonce = [0_u8; NONCE_LENGTH];
 
-    getrandom::getrandom(&mut nonce)
-        .map_err(|_| failure("cannot generate trading nonce"))?;
+    getrandom::getrandom(&mut nonce).map_err(|_| failure("cannot generate trading nonce"))?;
 
     let header = json!({
         "alg": "EdDSA",
@@ -65,26 +62,17 @@ pub(super) fn sign_request(
         "uri": format!("{method} {HOST}{path}")
     });
 
-    let encoded_header = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&header)
-            .map_err(|_| failure("cannot encode JWT header"))?,
-    );
+    let encoded_header = URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&header).map_err(|_| failure("cannot encode JWT header"))?);
 
-    let encoded_claims = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&claims)
-            .map_err(|_| failure("cannot encode JWT claims"))?,
-    );
+    let encoded_claims = URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&claims).map_err(|_| failure("cannot encode JWT claims"))?);
 
-    let message = Zeroizing::new(format!(
-        "{encoded_header}.{encoded_claims}"
-    ));
+    let message = Zeroizing::new(format!("{encoded_header}.{encoded_claims}"));
 
-    let signature = credentials
-        .signing_key
-        .sign(message.as_bytes());
+    let signature = credentials.signing_key.sign(message.as_bytes());
 
-    let encoded_signature =
-        URL_SAFE_NO_PAD.encode(signature.to_bytes());
+    let encoded_signature = URL_SAFE_NO_PAD.encode(signature.to_bytes());
 
     Ok(Zeroizing::new(format!(
         "{}.{encoded_signature}",

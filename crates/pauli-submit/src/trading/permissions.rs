@@ -33,36 +33,23 @@ impl TradingKeyInfo {
     ///
     /// Transfer permission is deliberately forbidden.
     pub fn validate(&self) -> Result<(), SubmitError> {
-        if !self.can_view
-            || !self.can_trade
-            || self.can_transfer
-        {
+        if !self.can_view || !self.can_trade || self.can_transfer {
             return Err(failure(
                 "trading key must have View and Trade, without Transfer",
             ));
         }
 
         if self.portfolio_uuid.is_empty() {
-            return Err(failure(
-                "trading key lacks portfolio identity",
-            ));
+            return Err(failure("trading key lacks portfolio identity"));
         }
 
         Ok(())
     }
 
     /// Validate the requirements for a View-only session.
-    pub(super) fn validate_read_only(
-        &self,
-    ) -> Result<(), SubmitError> {
-        if !self.can_view
-            || self.can_trade
-            || self.can_transfer
-            || self.portfolio_uuid.is_empty()
-        {
-            return Err(failure(
-                "expected a portfolio-scoped View-only key",
-            ));
+    pub(super) fn validate_read_only(&self) -> Result<(), SubmitError> {
+        if !self.can_view || self.can_trade || self.can_transfer || self.portfolio_uuid.is_empty() {
+            return Err(failure("expected a portfolio-scoped View-only key"));
         }
 
         Ok(())
@@ -77,11 +64,8 @@ impl TradingSession {
     ///
     /// The returned portfolio identity must still be compared
     /// with the execution plan by the calling orchestration layer.
-    pub(crate) fn permissions(
-        &self,
-    ) -> Result<TradingKeyInfo, SubmitError> {
-        let info: TradingKeyInfo =
-            self.get(PERMISSIONS, &[])?;
+    pub(crate) fn permissions(&self) -> Result<TradingKeyInfo, SubmitError> {
+        let info: TradingKeyInfo = self.get(PERMISSIONS, &[])?;
 
         if self.is_read_only() {
             info.validate_read_only()?;

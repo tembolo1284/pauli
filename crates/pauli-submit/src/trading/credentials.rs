@@ -30,18 +30,14 @@ impl Credentials {
     ///
     /// Loading credentials does not perform network requests or
     /// establish venue permissions.
-    pub(super) fn load(
-        path: &Path,
-        read_only: bool,
-    ) -> Result<Self, SubmitError> {
-        let entries = dotenvy::from_path_iter(path)
-            .map_err(|_| failure("cannot open credential file"))?;
+    pub(super) fn load(path: &Path, read_only: bool) -> Result<Self, SubmitError> {
+        let entries =
+            dotenvy::from_path_iter(path).map_err(|_| failure("cannot open credential file"))?;
 
         let mut values = HashMap::new();
 
         for entry in entries {
-            let (name, value) = entry
-                .map_err(|_| failure("cannot parse credential file"))?;
+            let (name, value) = entry.map_err(|_| failure("cannot parse credential file"))?;
 
             if values.insert(name, Zeroizing::new(value)).is_some() {
                 return Err(failure("duplicate credential variable"));
@@ -95,10 +91,7 @@ pub(super) fn valid_key_id(value: &str) -> bool {
             && part.len() <= 128
             && part
                 .bytes()
-                .all(|byte| {
-                    byte.is_ascii_alphanumeric()
-                        || matches!(byte, b'-' | b'_')
-                })
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
 
     if component(value) {
@@ -137,9 +130,7 @@ fn parse_secret(value: &str) -> Result<SigningKey, SubmitError> {
     let bytes = Zeroizing::new(
         STANDARD
             .decode(compact.as_bytes())
-            .map_err(|_| {
-                failure("trading secret must be standard base64")
-            })?,
+            .map_err(|_| failure("trading secret must be standard base64"))?,
     );
 
     match bytes.len() {
@@ -155,11 +146,8 @@ fn parse_secret(value: &str) -> Result<SigningKey, SubmitError> {
 
             pair.copy_from_slice(&bytes);
 
-            SigningKey::from_keypair_bytes(&pair)
-                .map_err(|_| failure("invalid trading key pair"))
+            SigningKey::from_keypair_bytes(&pair).map_err(|_| failure("invalid trading key pair"))
         }
-        _ => Err(failure(
-            "trading secret must decode to 32 or 64 bytes",
-        )),
+        _ => Err(failure("trading secret must decode to 32 or 64 bytes")),
     }
 }

@@ -23,12 +23,8 @@ impl TradingSession {
     /// authenticated request.
     ///
     /// Lookup is permitted for both credential classes.
-    pub(crate) fn lookup_order(
-        &self,
-        order_id: &str,
-    ) -> Result<Value, SubmitError> {
-        let path = order_lookup_path(order_id)
-            .map_err(|error| failure(error.to_string()))?;
+    pub(crate) fn lookup_order(&self, order_id: &str) -> Result<Value, SubmitError> {
+        let path = order_lookup_path(order_id).map_err(|error| failure(error.to_string()))?;
 
         self.get(&path, &[])
     }
@@ -42,10 +38,7 @@ impl TradingSession {
     ///
     /// The returned HTTP reply must be classified separately.
     /// An accepted submission does not establish a confirmed fill.
-    pub(crate) fn submit_order(
-        &self,
-        payload: &Value,
-    ) -> Result<HttpReply, TransportFailure> {
+    pub(crate) fn submit_order(&self, payload: &Value) -> Result<HttpReply, TransportFailure> {
         self.post(ORDERS, payload)
     }
 
@@ -57,12 +50,8 @@ impl TradingSession {
     ///
     /// A cancellation acknowledgment does not establish that
     /// the order has reached a cancelled terminal state.
-    pub(crate) fn cancel_order(
-        &self,
-        order_id: &str,
-    ) -> Result<HttpReply, TransportFailure> {
-        order_lookup_path(order_id)
-            .map_err(|_| TransportFailure::Connection)?;
+    pub(crate) fn cancel_order(&self, order_id: &str) -> Result<HttpReply, TransportFailure> {
+        order_lookup_path(order_id).map_err(|_| TransportFailure::Connection)?;
 
         self.post(
             CANCEL,

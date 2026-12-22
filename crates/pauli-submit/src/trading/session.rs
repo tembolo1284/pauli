@@ -50,9 +50,7 @@ impl TradingSession {
     ///
     /// Venue permissions must be verified separately before
     /// performing supervised execution.
-    pub(crate) fn from_env_file(
-        path: impl AsRef<Path>,
-    ) -> Result<Self, SubmitError> {
+    pub(crate) fn from_env_file(path: impl AsRef<Path>) -> Result<Self, SubmitError> {
         Self::load(path.as_ref(), false)
     }
 
@@ -61,34 +59,22 @@ impl TradingSession {
     ///
     /// This session cannot transmit order-management POST
     /// requests.
-    pub(crate) fn readonly_from_env_file(
-        path: &Path,
-    ) -> Result<Self, SubmitError> {
+    pub(crate) fn readonly_from_env_file(path: &Path) -> Result<Self, SubmitError> {
         Self::load(path, true)
     }
 
-    fn load(
-        path: &Path,
-        read_only: bool,
-    ) -> Result<Self, SubmitError> {
-        let credentials =
-            Credentials::load(path, read_only)?;
+    fn load(path: &Path, read_only: bool) -> Result<Self, SubmitError> {
+        let credentials = Credentials::load(path, read_only)?;
 
         let http = Client::builder()
             .https_only(true)
-            .connect_timeout(Duration::from_secs(
-                CONNECT_TIMEOUT_SECONDS,
-            ))
-            .timeout(Duration::from_secs(
-                REQUEST_TIMEOUT_SECONDS,
-            ))
+            .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECONDS))
+            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent("pauli-supervised-submit/0.1.0")
             .build()
-            .map_err(|_| {
-                failure("cannot create trading HTTP client")
-            })?;
+            .map_err(|_| failure("cannot create trading HTTP client"))?;
 
         Ok(Self {
             http,
@@ -114,12 +100,7 @@ impl TradingSession {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, SubmitError> {
-        let token = sign_request(
-            &self.credentials,
-            "GET",
-            path,
-            self.read_only,
-        )?;
+        let token = sign_request(&self.credentials, "GET", path, self.read_only)?;
 
         let scope = if self.read_only {
             "View-only key"
@@ -137,13 +118,9 @@ impl TradingSession {
             .send()
             .map_err(|error| {
                 if error.is_timeout() {
-                    failure(format!(
-                        "{scope} GET {endpoint} timed out"
-                    ))
+                    failure(format!("{scope} GET {endpoint} timed out"))
                 } else {
-                    failure(format!(
-                        "{scope} GET {endpoint} transport failed"
-                    ))
+                    failure(format!("{scope} GET {endpoint} transport failed"))
                 }
             })?;
 
@@ -161,11 +138,7 @@ impl TradingSession {
         response
             .take((MAX_READ_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut body)
-            .map_err(|_| {
-                failure(format!(
-                    "cannot read {scope} GET {endpoint} response"
-                ))
-            })?;
+            .map_err(|_| failure(format!("cannot read {scope} GET {endpoint} response")))?;
 
         if body.len() > MAX_READ_RESPONSE_BYTES {
             return Err(failure(format!(
@@ -173,11 +146,8 @@ impl TradingSession {
             )));
         }
 
-        serde_json::from_slice(&body).map_err(|_| {
-            failure(format!(
-                "invalid {scope} GET {endpoint} response schema"
-            ))
-        })
+        serde_json::from_slice(&body)
+            .map_err(|_| failure(format!("invalid {scope} GET {endpoint} response schema")))
     }
 
     /// Perform one authorized order-management POST request.
@@ -191,29 +161,19 @@ impl TradingSession {
     ///
     /// Successful HTTP transmission does not itself indicate
     /// acceptance or execution of an order.
-    pub(super) fn post(
-        &self,
-        path: &str,
-        payload: &Value,
-    ) -> Result<HttpReply, TransportFailure> {
+    pub(super) fn post(&self, path: &str, payload: &Value) -> Result<HttpReply, TransportFailure> {
         if self.read_only {
             return Err(TransportFailure::Connection);
         }
 
-        let body = serde_json::to_vec(payload)
-            .map_err(|_| TransportFailure::Connection)?;
+        let body = serde_json::to_vec(payload).map_err(|_| TransportFailure::Connection)?;
 
         if body.len() > MAX_POST_REQUEST_BYTES {
             return Err(TransportFailure::Connection);
         }
 
-        let token = sign_request(
-            &self.credentials,
-            "POST",
-            path,
-            self.read_only,
-        )
-        .map_err(|_| TransportFailure::Connection)?;
+        let token = sign_request(&self.credentials, "POST", path, self.read_only)
+            .map_err(|_| TransportFailure::Connection)?;
 
         let response = self
             .http
@@ -244,9 +204,6 @@ impl TradingSession {
             return Err(TransportFailure::ResponseRead);
         }
 
-        Ok(HttpReply {
-            status,
-            body,
-        })
+        Ok(HttpReply { status, body })
     }
 }

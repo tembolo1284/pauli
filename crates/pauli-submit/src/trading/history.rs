@@ -52,12 +52,8 @@ impl TradingSession {
     /// retained.
     ///
     /// This operation does not submit or cancel orders.
-    pub(crate) fn ensure_no_open_orders(
-        &self,
-    ) -> Result<(), SubmitError> {
-        verify_clear_history(|query| {
-            self.get(HISTORY, query)
-        })
+    pub(crate) fn ensure_no_open_orders(&self) -> Result<(), SubmitError> {
+        verify_clear_history(|query| self.get(HISTORY, query))
     }
 }
 
@@ -66,10 +62,7 @@ impl TradingSession {
 /// Anything else, including an unknown future venue status,
 /// blocks supervised execution.
 pub(super) fn terminal_order_status(status: &str) -> bool {
-    matches!(
-        status,
-        "FILLED" | "CANCELLED" | "EXPIRED" | "FAILED"
-    )
+    matches!(status, "FILLED" | "CANCELLED" | "EXPIRED" | "FAILED")
 }
 
 /// Inspect every returned history page before permitting
@@ -78,9 +71,7 @@ pub(super) fn terminal_order_status(status: &str) -> bool {
 /// The fetch operation is injected so that pagination and
 /// admission behavior can be verified without network access.
 pub(super) fn verify_clear_history(
-    mut fetch: impl FnMut(
-        &[(&str, String)],
-    ) -> Result<HistoryPage, SubmitError>,
+    mut fetch: impl FnMut(&[(&str, String)]) -> Result<HistoryPage, SubmitError>,
 ) -> Result<(), SubmitError> {
     let mut cursor: Option<String> = None;
 
@@ -88,19 +79,14 @@ pub(super) fn verify_clear_history(
     let mut seen_orders = HashSet::new();
 
     for page_number in 1..=MAX_HISTORY_PAGES {
-        let mut query = vec![
-            ("limit", HISTORY_PAGE_SIZE.to_string()),
-        ];
+        let mut query = vec![("limit", HISTORY_PAGE_SIZE.to_string())];
 
         if let Some(value) = cursor.as_ref() {
             query.push(("cursor", value.clone()));
         }
 
-        let page = fetch(&query).map_err(|error| {
-            failure(format!(
-                "open-order scan page {page_number}: {error}"
-            ))
-        })?;
+        let page = fetch(&query)
+            .map_err(|error| failure(format!("open-order scan page {page_number}: {error}")))?;
 
         if page.proof_token_required {
             return Err(failure(
@@ -109,9 +95,7 @@ pub(super) fn verify_clear_history(
         }
 
         if page.orders.len() > HISTORY_PAGE_SIZE {
-            return Err(failure(
-                "open-order history exceeded requested page size",
-            ));
+            return Err(failure("open-order history exceeded requested page size"));
         }
 
         if page.has_next && page.orders.is_empty() {
@@ -145,24 +129,16 @@ pub(super) fn verify_clear_history(
             return Ok(());
         }
 
-        let next = page.cursor.ok_or_else(|| {
-            failure(
-                "open-order history omitted continuation cursor",
-            )
-        })?;
+        let next = page
+            .cursor
+            .ok_or_else(|| failure("open-order history omitted continuation cursor"))?;
 
-        if next.is_empty()
-            || next.len() > MAX_CURSOR_LENGTH
-        {
-            return Err(failure(
-                "invalid open-order history continuation cursor",
-            ));
+        if next.is_empty() || next.len() > MAX_CURSOR_LENGTH {
+            return Err(failure("invalid open-order history continuation cursor"));
         }
 
         if !seen_cursors.insert(next.clone()) {
-            return Err(failure(
-                "repeated open-order history continuation cursor",
-            ));
+            return Err(failure("repeated open-order history continuation cursor"));
         }
 
         cursor = Some(next);
