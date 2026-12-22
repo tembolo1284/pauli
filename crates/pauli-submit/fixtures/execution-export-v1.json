@@ -1,0 +1,61 @@
+{
+  "schema": "pauli.execution-export.v1",
+  "body_sha256": "d685bb699e2509fa15be53a5f3f8e42b8e5acd6d9e20b7119c42ab7e24f8ef4c",
+  "body": {
+    "export_id": "50b96cc605b7dad7936533bcd383da61d62fd5aceae7002351a4501c36a9d8fa",
+    "venue": "coinbase-spot",
+    "scope": {
+      "mode": "OfflineOnly",
+      "portfolio_id": "paper-portfolio-001",
+      "product_id": "BTC-USD",
+      "client_order_id": "paper-client-001",
+      "venue_order_id": "paper-order-001"
+    },
+    "plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "claim_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "completion_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "evidence_file_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "identity_recovered": false,
+    "terminal_status": "CANCELLED",
+    "side": "BUY",
+    "base_asset": "BTC",
+    "quote_asset": "USD",
+    "requested_base": "0.02",
+    "limit_price": "99.99",
+    "base_increment": "0.00000001",
+    "price_increment": "0.01",
+    "executions": [
+      {
+        "execution_id": "d0af1c65ed3a5f1c9b933a121d4d68e8a640b4bc1fb8785b2afca00c59815d6a",
+        "entry_id": "entry-1",
+        "trade_id": "trade-1",
+        "trade_time": "2026-12-01T12:00:01Z",
+        "base_size": "0.005",
+        "price": "99.98",
+        "gross_quote": "0.4999",
+        "commission_reported": "0.001",
+        "commission_currency": null
+      },
+      {
+        "execution_id": "6a8541865f9511022779c9a9773e2ebf06fbdff0be9e723d500d9b6159f31cd5",
+        "entry_id": "entry-2",
+        "trade_id": "trade-2",
+        "trade_time": "2026-12-01T12:00:02Z",
+        "base_size": "0.005",
+        "price": "99.99",
+        "gross_quote": "0.49995",
+        "commission_reported": "0.002",
+        "commission_currency": null
+      }
+    ],
+    "totals": {
+      "execution_count": 2,
+      "filled_base": "0.01",
+      "gross_quote": "0.99985",
+      "commission_reported": "0.003"
+    },
+    "execution_reconciled": true,
+    "accounting_posted": false,
+    "trading_authorized": false
+  }
+}
