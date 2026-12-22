@@ -3,147 +3,109 @@
 See [Operations](operations.md), [Persistence](persistence.md) and
 [Post-trade](pilot-posttrade.md). A real execution remains unverified.
 
-## First pilot
+## Scope
 
-One BTC-USD post-only GTC limit buy has a modeled cap of 25.00 USD
-including fees. The budget API also supports ETH-USD. Approval binds
-the plan digest and integer cents. Round limit notional up to cents,
-then add a 1% reserve rounded up to cents. Preview commission must
-stay within 1% of exact notional. The cap and available USD must each
-cover both the modeled cost and preview total. Verify actual fees
-after settlement.
+The first pilot is one BTC-USD post-only GTC limit buy with a 25.00 USD
+modeled cap including fees. Round notional up to cents and add a 1%
+reserve rounded up to cents. Preview commission must stay within 1%
+of exact notional. Available USD and the cap must each cover the
+modeled cost and preview total. Verify actual fees after settlement.
 
-Expiry is the earlier of draft creation plus 30 seconds and evidence
-recording plus 60 seconds. Never extend an expired plan.
+Approval binds the exact plan digest and integer cents. Expiry is the
+earlier of draft creation plus 30 seconds and preview recording plus
+60 seconds. Never extend it. Venue limits include 5 seconds of book age,
+10 seconds of request duration, 2 seconds of future skew, 100 basis
+points of spread and 15 seconds of snapshot age. Check historical units,
+tick alignment and a buy limit at or below bid.
 
-Venue validation checks book age up to 5 seconds, request duration
-up to 10 seconds, future skew up to 2 seconds, spread up to 100 basis
-points, tick alignment, historical units, price at or below bid and
-account snapshot age up to 15 seconds. A failed check stops execution.
+## Read-only checks
 
-## Read-only operator sequence
-
-Use the original checkout, its existing claims and locks, and a private
-ignored .env_dev. Never replace missing live state with empty directories.
-Run the key check and funded rehearsal before practicing.
+Use the original checkout, existing claims and locks, and private ignored
+.env_dev. Never replace missing live state with empty directories.
 
     bash scripts/coinbase_pilot_key_check.sh
     bash scripts/coinbase_pilot_rehearsal.sh BTC-USD 25.00 artifacts/coinbase-live/claims artifacts/coinbase-live/locks
     python3 scripts/coinbase_pilot_timing.py --practice-only
+    python3 scripts/coinbase_pilot_wallet.py baseline
 
-The key check inspects trading permissions and portfolio scope.
-The timing wrapper builds both examples first, then collects a fresh
-View-only BTC-USD preview. Review the portfolio, client ID, exact
-payload, cap, fees and expiry. Enter the displayed PRACTICE line
-only after review. Stop if anything is unexpected. Never automate
-operator input. Late input fails when read. The terminal may still
-wait for Enter after expiry.
+Review the exact payload, portfolio, cap, fees and expiry before entering
+the PRACTICE line. Late input fails when read. Never automate confirmation.
+--measure-only skips input. Both modes use one OfflineOnly draft and three
+View-only validation rounds under the portfolio lease. No live approval,
+order claim, send marker or cancellation is created.
 
-The original --measure-only option skips operator input. Both modes
-use a single OfflineOnly draft per invocation. After any prompt the
-probe takes the portfolio lease, checks permissions and history, then
-runs three rounds of admission, permissions, history, account, product,
-preview, cash and book checks. Final admission follows. Any approval
-inside the probe stays OfflineOnly and in memory. Neither mode creates
-a live approval, order claim, send marker or cancellation.
+Reports live in artifacts/coinbase-pilot-practice/run-*/practice.json
+and artifacts/coinbase-pilot-timing/run-*/timing.json. Practice review_ms
+includes input_ms. Outer total_ms includes review and the probe. The
+remaining window uses conservative wall and elapsed times. Preview
+generation, live approval persistence, command switching, trading-key
+behavior, claim and marker writes and transmission are excluded.
 
-Each run retains preview.json and, on success, a report under artifacts.
+## Wallet evidence
 
-| Option | Directory | Report |
-| --- | --- | --- |
-| --measure-only | coinbase-pilot-timing/run-* | timing.json |
-| --practice-only | coinbase-pilot-practice/run-* | practice.json |
+Baseline creates a fresh preview and before.json under a new private
+artifacts/coinbase-pilot-wallet/run-* directory. It requires one active,
+ready USD account and one active, ready BTC account in the View-only
+portfolio. A missing account is unknown. Never substitute zero.
 
-Practice input_ms measures waiting for terminal input. review_ms includes
-that wait, display, draft creation and the preview recheck. timing.total_ms
-covers the probe. Outer total_ms includes review and probe. remaining_ms
-uses the more conservative wall and elapsed clocks. Never add input_ms
-to review_ms or restart the clock between phases.
+Use this batch for a read-only baseline test. Stop there. A future pilot
+must collect a new baseline and use its exact preview for authorization.
+The existing prepare script generates a different preview. Its approval
+cannot be paired with this baseline. Wallet diagnostics do not gate
+existing submission commands.
 
-Neither measurement includes initial preview generation, trading-key
-behavior, live approval persistence, switching commands, durable claim
-and marker writes or submission. No measurement authorizes execution.
+After verified execution completion only, use the exact wallet run,
+original attempt and printed observation directory.
 
-## Separate live decisions
+    python3 scripts/coinbase_pilot_wallet.py after "$RUN" "$ATTEMPT"
+    python3 scripts/coinbase_pilot_wallet.py verify "$OBSERVATION" "$ATTEMPT"
 
-A live run requires fresh evidence, the funded rehearsal and explicit
-operator authorization. The prepare script in --authorize-only mode
-uses pilot_authorize. It displays a separate live digest and requires
-the exact budget-bound confirmation on an interactive terminal. It
-rechecks the original preview before saving. Practice cannot supply
-that confirmation. An approval file may already exist if reporting
-or the post-save time check fails. Stop and inspect the exact run.
+After saves after.json in a new observation-* directory and records
+wallet.json. If interrupted after capture but before report creation,
+use audit instead of verify with the same arguments. Both audit and
+verify run offline. Never overwrite observations or reports.
 
-Submission is a separate explicit pilot_submit action. Preserve the
-original approval and printed attempt path. Live validation runs before
-claiming, after claiming and after the durable send marker. Each phase
-checks local state, trading permissions, portfolio, history, product,
-balances, preview and market. Failure to report the claim path can
-leave a blocking claim. Never retry an ambiguous submission.
+Compare available plus held balances. Expected BTC credit equals
+recovered lots times the historical increment. Expected USD debit
+equals fill value plus USD commission. Unexplained equals observed
+minus expected. Any residual, nonzero hold or cap breach requires
+review. Exit 3 preserves that result. Exit 0 on verification indicates
+an exact match. Other failures are inconclusive.
 
-## Recovery
+Reads are sequential. Transfers, other orders, fee currency, rounding
+and delayed balances can affect results. Investigate discrepancies
+without rewriting history. Matching net movements cannot prove their
+cause. Checksums detect accidental changes on trusted storage.
 
-If output was lost, locate the attempt using its original approval.
+## Authorization and recovery
+
+Live approval requires fresh evidence, a funded rehearsal, explicit
+terminal confirmation and a separate live digest. Recheck the preview
+before saving. A post-save failure can leave an approval on disk.
+Submission is a separate operator decision. Live validation checks
+admission, permissions, portfolio, history, product, balances, preview
+and market before claiming, after claiming and after the durable marker.
+
+Retain the approval and printed claim path. If output was lost, use
 
     cargo run --offline --locked -p pauli-submit --example pilot_locate -- "$APPROVAL_FILE"
 
-This validates the historical approval and matches the full claim
-under the portfolio lease without renewing expiry. Never select the
-newest file. Missing evidence cannot establish rejection. A marker
-alone cannot prove transmission. Preserve observed responses if
-persistence fails.
+Missing evidence cannot establish rejection. A marker cannot prove
+transmission. Preserve observed responses. Never retry an ambiguous
+submission or cancellation. Follow [Post-trade](pilot-posttrade.md)
+for identity resolution, monitoring, fill capture, audit, publication,
+completion and verification. Cancellation needs separate confirmation.
+Reconcile racing fills even after acknowledgment.
 
-Follow [Post-trade](pilot-posttrade.md) to inspect, resolve uncertainty,
-observe, capture, audit, publish, record and verify. A cancellation
-requires its own review and confirmation. Monitor after cancellation
-and reconcile any racing fills. Never repeat an ambiguous cancellation.
-
-## Budgeted restart drill
-
-    python3 scripts/coinbase_pilot_drill.py --offline
-
-Isolated fictional state lives in artifacts/coinbase-pilot-drill/run-*.
-Six workers exit with code 86. Timeout, decline and complete exit normally.
-All nine cases must reject claim reuse.
-
-| Case | Expected recovery |
-| --- | --- |
-| claim | Claim without marker stays blocked. |
-| marker | Missing positive history keeps admission blocked. |
-| lost-reply | Require matching history and lookup. |
-| timeout | Resolve identity and preserve uncertainty. |
-| decline | Preserve decline for manual review. |
-| accepted | Load the accepted order and reconcile. |
-| cancel | Preserve intent and reject repeat cancellation. |
-| checkpoint | Recover terminal data and record completion. |
-| complete | Verify existing completion without rewriting it. |
-
-For six completions, two fresh processes must agree byte for byte.
-Fictional evidence shows two fills totaling 0.01 BTC, a cancelled
-remainder and 12.37795 USD including fees against a 2500-cent cap.
-Some cancellations originate outside Pauli. The wrapper writes one
-report per completion and summary.json last. Never copy drill records
-into live state. This tests process interruption and local replay.
-Power loss and wallet reconciliation remain outside the drill.
-
-## Boundaries
-
-TradingSession uses Ed25519, restricted HTTPS endpoints, bounded
+The lease coordinates cooperating processes only. Keep state paths
+stable. TradingSession uses Ed25519, restricted HTTPS endpoints, bounded
 messages, 5-second connect and 15-second request timeouts, no redirects
-and no automatic retries. Keep credentials and raw responses out of
-errors. History checks reject incomplete scans, duplicate identities,
-authentication barriers and unknown or working statuses. Coverage is
-limited to visible venue history.
-
-The pilot CLI pins state to the build checkout. The library accepts
-independent existing directories. Use a trusted stable filesystem.
-Path checks cannot prevent concurrent replacement. The lease coordinates
-cooperating processes only. Operator confirmation is a local audit
-record. The riskrt integration accepts offline simulations only.
+and no automatic retries. History coverage is limited to visible orders.
+Production riskrt authorization remains unverified.
 
 ## Offline validation
 
-Run from the repository root with the sibling Planck dependency available.
+Run with the sibling Planck dependency available.
 
     cargo fmt --all -- --check
     cargo check --offline --workspace --all-targets --locked
@@ -156,5 +118,9 @@ Run from the repository root with the sibling Planck dependency available.
     bash scripts/coinbase_pilot_posttrade_demo.sh
     python3 scripts/coinbase_pilot_drill.py --offline
 
-Cargo offline mode controls dependency access only. Live examples
-can still reach Coinbase.
+The drill isolates nine fictional cases. Claim, marker and decline
+stay blocked. Lost reply, timeout, acceptance, cancellation, checkpoint
+and normal completion must verify twice. All reject claim reuse.
+Never copy drill state into live directories. The drill tests process
+interruption and local recovery. Cargo offline mode alone cannot
+prevent network access by a running example.
