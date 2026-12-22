@@ -22,35 +22,26 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn export_id(
-        &self,
-    ) -> Result<String, Box<dyn Error>> {
-        storage::hash(
-            &json!([
-                "pauli-execution-export-v1",
-                self.mode,
-                "coinbase-spot",
-                self.portfolio_id,
-                self.client_order_id,
-                self.venue_order_id
-            ]),
-        )
+    pub fn export_id(&self) -> Result<String, Box<dyn Error>> {
+        storage::hash(&json!([
+            "pauli-execution-export-v1",
+            self.mode,
+            "coinbase-spot",
+            self.portfolio_id,
+            self.client_order_id,
+            self.venue_order_id
+        ]))
     }
 
-    pub fn execution_id(
-        &self,
-        entry: &str,
-    ) -> Result<String, Box<dyn Error>> {
-        storage::hash(
-            &json!([
-                "pauli-execution-entry-v1",
-                self.mode,
-                "coinbase-spot",
-                self.portfolio_id,
-                self.venue_order_id,
-                entry
-            ]),
-        )
+    pub fn execution_id(&self, entry: &str) -> Result<String, Box<dyn Error>> {
+        storage::hash(&json!([
+            "pauli-execution-entry-v1",
+            self.mode,
+            "coinbase-spot",
+            self.portfolio_id,
+            self.venue_order_id,
+            entry
+        ]))
     }
 }
 
@@ -82,9 +73,7 @@ pub struct Totals {
     pub commission_reported: String,
 }
 
-pub fn envelope(
-    body: Value,
-) -> Result<Value, Box<dyn Error>> {
+pub fn envelope(body: Value) -> Result<Value, Box<dyn Error>> {
     Ok(json!({
         "schema": "pauli.execution-export.v1",
 

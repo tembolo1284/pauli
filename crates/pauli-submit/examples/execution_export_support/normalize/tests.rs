@@ -16,10 +16,7 @@ fn scope() -> Scope {
     }
 }
 
-fn fill(
-    entry: &str,
-    trade: &str,
-) -> Value {
+fn fill(entry: &str, trade: &str) -> Value {
     json!({
         "entry_id": entry,
         "trade_id": trade,
@@ -44,66 +41,31 @@ fn fill(
 
 #[test]
 fn exact_totals_and_stable_entry_order() {
-    let (rows, totals) = normalize(
-        &scope(),
-        vec![
-            fill("b", "2"),
-            fill("a", "1"),
-        ],
-        "99.99",
-    )
-    .unwrap();
+    let (rows, totals) =
+        normalize(&scope(), vec![fill("b", "2"), fill("a", "1")], "99.99").unwrap();
 
-    assert_eq!(
-        rows[0].entry_id,
-        "a",
-    );
+    assert_eq!(rows[0].entry_id, "a",);
 
-    assert_eq!(
-        totals.execution_count,
-        2,
-    );
+    assert_eq!(totals.execution_count, 2,);
 
-    assert_eq!(
-        totals.filled_base,
-        "0.01",
-    );
+    assert_eq!(totals.filled_base, "0.01",);
 
-    assert_eq!(
-        totals.gross_quote,
-        "0.9998",
-    );
+    assert_eq!(totals.gross_quote, "0.9998",);
 
-    assert_eq!(
-        totals.commission_reported,
-        "0.002",
-    );
+    assert_eq!(totals.commission_reported, "0.002",);
 
-    assert!(
-        rows[0].commission_currency.is_none()
-    );
+    assert!(rows[0].commission_currency.is_none());
 
-    assert_ne!(
-        rows[0].execution_id,
-        rows[1].execution_id,
-    );
+    assert_ne!(rows[0].execution_id, rows[1].execution_id,);
 }
 
 #[test]
 fn zero_fill_is_valid_for_cancelled_source() {
-    let (rows, totals) = normalize(
-        &scope(),
-        vec![],
-        "99.99",
-    )
-    .unwrap();
+    let (rows, totals) = normalize(&scope(), vec![], "99.99").unwrap();
 
     assert!(rows.is_empty());
 
-    assert_eq!(
-        totals.filled_base,
-        "0",
-    );
+    assert_eq!(totals.filled_base, "0",);
 }
 
 #[test]
@@ -116,50 +78,19 @@ fn bad_rows_are_refused() {
         ("size_in_quote", json!(true)),
         ("retail_portfolio_id", json!("other")),
     ] {
-        let mut row = fill(
-            "a",
-            "1",
-        );
+        let mut row = fill("a", "1");
 
         row[field] = value;
 
-        assert!(
-            normalize(
-                &scope(),
-                vec![row],
-                "99.99",
-            )
-            .is_err(),
-            "{field}",
-        );
+        assert!(normalize(&scope(), vec![row], "99.99",).is_err(), "{field}",);
     }
 }
 
 #[test]
 fn duplicate_entries_and_trades_are_refused() {
-    assert!(
-        normalize(
-            &scope(),
-            vec![
-                fill("a", "1"),
-                fill("a", "2"),
-            ],
-            "99.99",
-        )
-        .is_err()
-    );
+    assert!(normalize(&scope(), vec![fill("a", "1"), fill("a", "2"),], "99.99",).is_err());
 
-    assert!(
-        normalize(
-            &scope(),
-            vec![
-                fill("a", "1"),
-                fill("b", "1"),
-            ],
-            "99.99",
-        )
-        .is_err()
-    );
+    assert!(normalize(&scope(), vec![fill("a", "1"), fill("b", "1"),], "99.99",).is_err());
 }
 
 #[test]
@@ -173,8 +104,5 @@ fn mode_separates_execution_and_export_identity() {
         other.execution_id("a").unwrap(),
     );
 
-    assert_ne!(
-        scope().export_id().unwrap(),
-        other.export_id().unwrap(),
-    );
+    assert_ne!(scope().export_id().unwrap(), other.export_id().unwrap(),);
 }
