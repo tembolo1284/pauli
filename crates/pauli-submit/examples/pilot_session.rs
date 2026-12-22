@@ -23,13 +23,15 @@ pub mod pilot_session_support {
     #[allow(dead_code)]
     #[path = "../pilot_wallet_support/proof.rs"]
     mod proof;
+    pub mod split;
 
     use pauli_intent::budget::PilotBudget;
     use pauli_submit::approval::ApprovedPlan;
     use pauli_submit::live::{check_trading_key, paths::pilot_paths, timing::measure};
     use pauli_submit::pilot::{PilotReview, venue::rehearse};
     use pauli_submit::plan::{PlanDraft, PlanMode};
-    use pilot_prompt::{Result, clock::Clock};
+    use pilot_prompt::Result;
+    pub use pilot_prompt::clock::Clock;
     use serde_json::json;
     use std::io::{self, IsTerminal};
     use std::path::Path;
@@ -46,9 +48,11 @@ pub mod pilot_session_support {
         let (claims, locks) = pilot_paths(&state.join("claims"), &state.join("locks"))?;
         let env = Path::new(".env_dev");
         let operator = match (op.as_str(), extra) {
-            ("practice", []) => None,
+            ("practice" | "practice-start", []) => None,
+            ("practice-finish", []) => return split::finish(&dir, &claims, &locks),
             ("authorize-only", [label]) => Some(label),
             ("send-once", []) => {
+                split::exclude_practice(&dir)?;
                 eprintln!("Never repeat this command. Preserve this run on any failure.");
                 return dispatch::send(&dir, &claims, &locks);
             }
@@ -63,11 +67,18 @@ pub mod pilot_session_support {
         files::save(&dir, "opened.json", &json!({"action":op,"start_ms":start}))?;
         let r = PilotReview::load(&preview, "BTC-USD", "25.00", start)?;
         let before = gate::baseline(&dir, &r, start)?;
-        if operator.is_some() && check_trading_key(env)?.portfolio_uuid != r.plan().portfolio_id() {
+        let expiry = r.plan().expires_at_ms();
+        let split = op == "practice-start";
+        if split {
+            println!("PRACTICE ONLY. Checking trading-key permissions. No submission.");
+        }
+        if (split || operator.is_some())
+            && check_trading_key(env)?.portfolio_uuid != r.plan().portfolio_id()
+        {
             return Err("trading portfolio mismatch".into());
         }
+        let setup_ms = clock.sample(expiry)?.1;
         let report = serde_json::to_value(rehearse(&r, env, &claims, &locks)?)?;
-        let expiry = r.plan().expires_at_ms();
         gate::rehearsal(&r, &before, &report, start, clock.sample(expiry)?.0)?;
         let plan = if operator.is_some() {
             PlanDraft::from_preview_evidence(
@@ -87,6 +98,10 @@ pub mod pilot_session_support {
             "mode":op, "run":name, "baseline":before, "rehearsal":report,
             "review_digest":r.plan().digest(), "input_ms":input
         });
+        if split {
+            record["setup_ms"] = json!(setup_ms);
+            return split::prepare(&dir, record, &mut clock, expiry);
+        }
         if let Some(label) = operator {
             let now = clock.sample(expiry)?.0;
             let approval = ApprovedPlan::approve_budgeted(plan, label, cap, &line, now)?;

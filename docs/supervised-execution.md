@@ -3,6 +3,43 @@
 See [Operations](operations.md), [Persistence](persistence.md) and
 [Post-trade](pilot-posttrade.md). Real execution remains unverified.
 
+## Two-command practice
+
+Use an interactive terminal in the original checkout with the existing
+ignored credentials, claims and locks. Start a new run.
+
+    python3 scripts/coinbase_pilot_session.py practice-start
+
+This builds first, captures a new preview and wallet baseline, checks
+trading-key permissions and portfolio scope, then rehearses with the
+View-only key. Review the exact payload, modeled cost and deadline.
+Enter the displayed PRACTICE ONE ORDER line. The first process writes
+practice-handoff.json and prints the complete practice-finish command.
+
+Run that printed command from the same checkout. Check the run name
+against the first display. The second process reopens the same offline
+review and creates practice-resume.json exclusively before prompting.
+Review the payload again and enter the displayed PRACTICE SEND line.
+It rechecks the wallet and performs three View-only venue rounds.
+Success writes practice.json and prints SPLIT PRACTICE PASSED.
+
+Neither step issues live approval, claims an order, submits or cancels.
+If interrupted, expired or unsuccessful, preserve the run and start a
+fresh practice. Never delete markers or automate either confirmation.
+
+The original deadline spans both commands. Use a stable system clock.
+The gap between processes uses wall time. Each process also checks
+monotonic elapsed time. Read the top-level timing fields in milliseconds.
+
+- setup_ms includes the draft, baseline verification and key check.
+- handoff_ms runs from preparing the first record through the second
+  Rust entry, including persistence, shell time and process startup.
+- total_ms includes both inputs and the gap. remaining_ms is measured
+  just before saving the result. Nested timing covers final checks only.
+
+Initial preview and wallet capture, real claim and send-marker writes,
+live submission and the response are outside these measurements.
+
 ## Read-only integrated practice
 
 From the original checkout with existing claims, locks and private

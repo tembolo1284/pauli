@@ -14,28 +14,34 @@ def main(args):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ValueError("interactive terminal required")
     root = wallet.ROOT
-    if args == ["practice"]:
-        label = []
+    label = []
+    run = None
+    if args in (["practice"], ["practice-start"]):
+        pass
     elif len(args) == 2 and args[0] == "authorize-only" and re.fullmatch(
             r"[A-Za-z0-9._-]{1,64}", args[1]):
         label = args[1:]
-    elif len(args) == 2 and args[0] == "send-once" and re.fullmatch(
+    elif len(args) == 2 and args[0] in ("practice-finish", "send-once") and re.fullmatch(
             r"run-[A-Za-z0-9_-]+", args[1]):
-        label = []
         parent = wallet.dirs.location(root)
         run, _ = wallet.dirs.existing(root, parent / args[1], False)
-        wallet.paths.regular(run / "decision.json")
-        for name in ("approved.json", "attempt.json", "practice.json"):
+        practice = args[0] == "practice-finish"
+        required = "practice-handoff.json" if practice else "decision.json"
+        forbidden = "decision.json" if practice else "practice-handoff.json"
+        wallet.paths.regular(run / required)
+        for name in (forbidden, "practice-resume.json", "practice.json",
+                     "approved.json", "attempt.json"):
             if os.path.lexists(run / name):
-                raise ValueError("occupied run. Inspect original state and do not resend")
+                raise ValueError("occupied or mixed session. Preserve evidence and stop")
     else:
-        raise ValueError("expected practice, authorize-only LABEL or send-once RUN_NAME")
+        raise ValueError("expected practice, practice-start, practice-finish RUN_NAME, "
+                         "authorize-only LABEL or send-once RUN_NAME")
 
     wallet.paths.credentials(root)
     for name in ("claims", "locks"):
         directory = wallet.paths.directory(root / "artifacts/coinbase-live" / name)
         wallet.paths.require_ignored(root, directory)
-    if args[0] != "send-once":
+    if run is None:
         wallet.cargo("build", TARGET)
         run = wallet.start()
     wallet.paths.credentials(root)

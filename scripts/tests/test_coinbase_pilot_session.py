@@ -74,3 +74,36 @@ class Sessions(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             session.main(["authorize-only", "test"])
         self.call.assert_not_called()
+
+    def test_split_commands(self):
+        session.main(["practice-start"])
+        self.assertEqual(self.call.call_args.args[0][-2:], ["practice-start", "run-test"])
+        (self.run_dir / "practice-handoff.json").touch()
+        session.main(["practice-finish", "run-test"])
+        self.assertEqual(self.call.call_args.args[0][-2:], ["practice-finish", "run-test"])
+        self.assertEqual(self.call.call_count, 2)
+        self.build.assert_called_once()
+        self.start.assert_called_once()
+
+    def test_split_rejects_mixed_and_consumed_runs(self):
+        (self.run_dir / "practice-handoff.json").touch()
+        for name in ("decision.json", "practice-resume.json", "practice.json",
+                     "approved.json", "attempt.json"):
+            flag = self.run_dir / name
+            flag.touch()
+            with self.assertRaises(ValueError):
+                session.main(["practice-finish", "run-test"])
+            if name == "decision.json":
+                with self.assertRaises(ValueError):
+                    session.main(["send-once", "run-test"])
+            flag.unlink()
+        self.call.assert_not_called()
+        self.start.assert_not_called()
+
+    def test_split_invalid_arguments(self):
+        for args in (["practice-start", "run-test"], ["practice-finish"],
+                     ["practice-finish", "../run-test"], ["practice-finish", "run-test", "x"]):
+            with self.assertRaises(ValueError):
+                session.main(args)
+        self.start.assert_not_called()
+        self.call.assert_not_called()
