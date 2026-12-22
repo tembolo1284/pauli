@@ -1,0 +1,58 @@
+[
+  {
+    "value": "24.75",
+    "fee": "0.25",
+    "cap": 2500,
+    "terminal": true,
+    "status": "WithinCap",
+    "total": "25"
+  },
+  {
+    "value": "24.75",
+    "fee": "0.250000000000000001",
+    "cap": 2500,
+    "terminal": true,
+    "status": "AboveCap",
+    "total": "25.000000000000000001"
+  },
+  {
+    "value": "0.99985",
+    "fee": "0.003",
+    "cap": 2500,
+    "terminal": true,
+    "status": "WithinCap",
+    "total": "1.00285"
+  },
+  {
+    "value": "0",
+    "fee": "0",
+    "cap": 2500,
+    "terminal": true,
+    "status": "WithinCap",
+    "total": "0"
+  },
+  {
+    "value": "1",
+    "fee": "0.01",
+    "cap": 2500,
+    "terminal": false,
+    "status": "Provisional",
+    "total": "1.01"
+  },
+  {
+    "value": "25",
+    "fee": "1",
+    "cap": 2500,
+    "terminal": false,
+    "status": "Provisional",
+    "total": "26"
+  },
+  {
+    "value": "1",
+    "fee": "0.1",
+    "cap": null,
+    "terminal": true,
+    "status": "NoApprovedCap",
+    "total": "1.1"
+  }
+]
