@@ -6,13 +6,15 @@ use pauli_intent::collection::collect_context;
 use pauli_intent::decimal::ExactDecimal;
 
 use super::convert;
+
 use crate::account_lock::PortfolioLease;
 use crate::admission::{check_claimed_attempt, check_new_attempt};
 use crate::approval::ApprovedPlan;
 use crate::final_checks::{FinalSnapshot, FinalValidator, SnapshotValidator};
 use crate::inspection::AttemptState;
 use crate::pilot::venue::{FINAL_POLICY, check_pilot_book};
-use crate::trading::TradingSession;
+use crate::plan::{PlanDraft, PlanMode};
+use crate::trading::{TradingKeyInfo, TradingSession};
 use crate::transport::TransportMode;
 use crate::{SubmitError, failure, now_millis};
 
@@ -57,7 +59,7 @@ impl FinalValidator for LiveValidator<'_> {
         mode: TransportMode,
         _: u64,
     ) -> Result<(), SubmitError> {
-        if mode != TransportMode::Live {
+        if mode != TransportMode::Live || approved.plan().mode() != PlanMode::SupervisedLive {
             return Err(failure("live validator requires live transport"));
         }
 
@@ -92,15 +94,46 @@ impl FinalValidator for LiveValidator<'_> {
             }
         };
 
+        self.check_venue(approved)?;
+
+        self.phase = next;
+
+        Ok(())
+    }
+}
+
+pub(super) fn verify_scope(
+    session: &TradingSession,
+    plan: &PlanDraft,
+) -> Result<TradingKeyInfo, SubmitError> {
+    let info = session.permissions()?;
+
+    if info.portfolio_uuid != plan.portfolio_id() {
+        return Err(failure("key portfolio differs from approved plan"));
+    }
+
+    session.ensure_no_open_orders()?;
+
+    Ok(info)
+}
+
+impl LiveValidator<'_> {
+    pub(super) fn check_venue(&self, approved: &ApprovedPlan) -> Result<(), SubmitError> {
+        approved.validate(now_millis()?)?;
+
         let plan = approved.plan();
 
-        let info = self.trading.permissions()?;
+        let info = verify_scope(self.trading, plan)?;
 
-        if info.portfolio_uuid != plan.portfolio_id() {
-            return Err(failure("trading portfolio changed"));
-        }
+        let mode = match (plan.mode(), info.can_trade) {
+            (PlanMode::SupervisedLive, true) => TransportMode::Live,
 
-        self.trading.ensure_no_open_orders()?;
+            (PlanMode::OfflineOnly, false) => TransportMode::Simulator,
+
+            _ => {
+                return Err(failure("credential class differs from plan mode"));
+            }
+        };
 
         let mut data =
             collect_context(&self.public, &self.view, plan.product_id()).map_err(convert)?;
@@ -163,11 +196,7 @@ impl FinalValidator for LiveValidator<'_> {
             cost.check_available(&usd.available)?;
         }
 
-        approved.validate(now_millis()?)?;
-
-        self.phase = next;
-
-        Ok(())
+        approved.validate(now_millis()?)
     }
 }
 

@@ -8,6 +8,7 @@ See [Operations](operations.md), [Persistence](persistence.md) and
 A budget approval binds the exact plan digest and integer USD cents.
 The first pilot targets one BTC-USD post-only GTC limit buy with a
 25.00 USD modeled cap. The budget API also supports ETH-USD.
+
 Round limit notional up to cents, then add a 1% reserve rounded up
 to cents. Check the preview total independently against the cap.
 Preview commission cannot exceed 1% of exact notional. Available USD
@@ -24,10 +25,48 @@ seconds, future skew up to 2 seconds, spread up to 100 basis points,
 tick alignment, historical units, price at or below bid and account
 snapshot age up to 15 seconds. A failed check stops execution.
 
+## Three-round timing probe
+
+After the usual key check and funded rehearsal, run separately:
+
+    python3 scripts/coinbase_pilot_timing.py --measure-only
+
+The wrapper builds both examples before collecting a fresh BTC-USD
+preview with a 25.00 USD cap. It retains preview.json and, on success,
+timing.json in a new artifacts/coinbase-pilot-timing/run-* directory.
+
+The probe holds the portfolio lease and uses View-only credentials.
+It performs one initial permission and history check and three rounds
+of venue validation on the same payload. Each round repeats local
+admission, permissions, history, account and product collection, preview,
+cash checks and book checks. A failure stops the sequence. The in-memory
+budget approval is OfflineOnly. No order claim or send marker is created.
+
+The measured total includes setup, three rounds and final admission.
+Remaining time uses the greater of monotonic and wall-clock elapsed time.
+
+The probe excludes initial preview generation, operator interaction,
+trading-key behavior, claim and marker synchronization and submission.
+A passing result cannot predict execution latency or authorize a trade.
+
+## Locate an attempt offline
+
+If submission output was lost, use the exact original approval path:
+
+    cargo run --offline --locked -p pauli-submit --example pilot_locate -- "$APPROVAL_FILE"
+
+The lookup validates the historical approval, takes the portfolio lease
+and checks the full approval against the saved claim, including the cap.
+
+It can inspect expired approvals without renewing them. Success identifies
+the attempt only. Use the printed attempt path with the post-trade guide.
+A missing or mismatched claim is inconclusive. Never resend on that basis.
+
 ## Transport and recovery
 
 The trading module separates credentials, Ed25519 signing, restricted
 endpoints, permissions, HTTP sessions, history and order operations.
+
 TradingSession uses HTTPS, bounded messages, 5-second connect and
 15-second request timeouts, no redirects and no automatic retries.
 Keep keys, tokens and raw responses out of errors. History checks
@@ -43,6 +82,7 @@ Live validation runs before claiming, after claiming and after the durable
 send marker. Each phase checks local state, trading permissions, portfolio,
 history, product, balances, preview and market. The CLI flushes the claim
 path before the marker. Failed reporting can leave a blocking claim.
+
 A marker alone cannot prove transmission. Preserve the observed response
 if outcome storage fails. Never retry an ambiguous submission.
 

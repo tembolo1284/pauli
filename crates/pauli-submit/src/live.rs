@@ -1,5 +1,7 @@
 //! Supervised Coinbase execution. Keep the lease through outcome persistence.
+
 pub mod paths;
+pub mod timing;
 mod validation;
 
 use std::io;
@@ -19,14 +21,18 @@ use crate::plan::PlanMode;
 use crate::trading::TradingSession;
 use crate::transport::{HttpReply, SubmissionTransport, TransportFailure, TransportMode};
 use crate::{SubmitError, failure, now_millis};
-use validation::LiveValidator;
+
+use validation::{LiveValidator, verify_scope};
 
 pub use crate::trading::TradingKeyInfo;
 
 pub fn check_trading_key(env_file: impl AsRef<Path>) -> Result<TradingKeyInfo, SubmitError> {
     let info = TradingSession::from_env_file(env_file.as_ref())?.permissions()?;
+
     let view = ReadOnlyClient::from_env_file(env_file.as_ref()).map_err(convert)?;
+
     let public = PublicClient::new().map_err(convert)?;
+
     let snapshot = view.collect_snapshot(&public, "BTC-USD").map_err(convert)?;
 
     if snapshot.permissions.portfolio_uuid != info.portfolio_uuid {
@@ -117,11 +123,7 @@ fn run(
 
     let session = TradingSession::from_env_file(env)?;
 
-    if session.permissions()?.portfolio_uuid != plan.portfolio_id() {
-        return Err(failure("trading key portfolio differs from approved plan"));
-    }
-
-    session.ensure_no_open_orders()?;
+    verify_scope(&session, plan)?;
 
     let mut validator = LiveValidator::new(&session, env, &claims, &lease)?;
 
