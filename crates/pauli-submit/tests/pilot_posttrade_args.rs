@@ -9,28 +9,17 @@ use args::{Action, parse};
 use std::path::PathBuf;
 
 fn strings(values: &[&str]) -> Vec<String> {
-    values
-        .iter()
-        .map(|v| (*v).to_owned())
-        .collect()
+    values.iter().map(|v| (*v).to_owned()).collect()
 }
 
 #[test]
 fn accepts_only_explicit_diagnostic_actions() {
     let cases = [
-        (
-            vec!["inspect", "a", "l"],
-            Action::Inspect,
-        ),
-        (
-            vec!["verify", "a", "l"],
-            Action::Verify,
-        ),
+        (vec!["inspect", "a", "l"], Action::Inspect),
+        (vec!["verify", "a", "l"], Action::Verify),
         (
             vec!["observe", "a", "l", "e"],
-            Action::Observe {
-                env: "e".into(),
-            },
+            Action::Observe { env: "e".into() },
         ),
         (
             vec!["audit", "a", "l", "f"],
@@ -48,25 +37,13 @@ fn accepts_only_explicit_diagnostic_actions() {
     ];
 
     for (input, expected) in cases {
-        let command = parse(
-            &strings(&input),
-        )
-        .unwrap();
+        let command = parse(&strings(&input)).unwrap();
 
-        assert_eq!(
-            command.action,
-            expected,
-        );
+        assert_eq!(command.action, expected,);
 
-        assert_eq!(
-            command.attempt,
-            PathBuf::from("a"),
-        );
+        assert_eq!(command.attempt, PathBuf::from("a"),);
 
-        assert_eq!(
-            command.locks,
-            PathBuf::from("l"),
-        );
+        assert_eq!(command.locks, PathBuf::from("l"),);
     }
 }
 
@@ -82,11 +59,6 @@ fn rejects_mutating_commands_and_ambiguous_arguments() {
         vec!["audit", "a", "l", " "],
         vec!["inspect", "a", "l", "extra"],
     ] {
-        assert!(
-            parse(
-                &strings(&input),
-            )
-            .is_err()
-        );
+        assert!(parse(&strings(&input),).is_err());
     }
 }

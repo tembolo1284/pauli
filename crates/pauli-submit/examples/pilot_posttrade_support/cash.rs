@@ -5,14 +5,7 @@ use serde::Serialize;
 
 const SCALE: u128 = 1_000_000_000_000_000_000;
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum CashStatus {
     Provisional,
     NoApprovedCap,
@@ -46,11 +39,7 @@ pub fn assess(
 
         (true, None) => CashStatus::NoApprovedCap,
 
-        (true, Some(cents))
-            if total <= u128::from(cents) * (SCALE / 100) =>
-        {
-            CashStatus::WithinCap
-        }
+        (true, Some(cents)) if total <= u128::from(cents) * (SCALE / 100) => CashStatus::WithinCap,
 
         (true, Some(_)) => CashStatus::AboveCap,
     };
@@ -61,20 +50,14 @@ pub fn assess(
 
         recovered_value: format_atoms(atoms(value)?),
 
-        recovered_commission:
-            format_atoms(atoms(commission)?),
+        recovered_commission: format_atoms(atoms(commission)?),
 
-        recovered_value_plus_commission:
-            format_atoms(total),
+        recovered_value_plus_commission: format_atoms(total),
     })
 }
 
-fn atoms(
-    value: &str,
-) -> Result<u128, &'static str> {
-    let (whole, fraction) = value
-        .split_once('.')
-        .unwrap_or((value, ""));
+fn atoms(value: &str) -> Result<u128, &'static str> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
 
     if whole.is_empty()
         || !whole.bytes().all(|b| b.is_ascii_digit())
@@ -85,9 +68,7 @@ fn atoms(
         return Err("invalid unsigned decimal cash amount");
     }
 
-    let whole = whole
-        .parse::<u128>()
-        .map_err(|_| "cash amount overflow")?;
+    let whole = whole.parse::<u128>().map_err(|_| "cash amount overflow")?;
 
     let fractional = if fraction.is_empty() {
         0
@@ -95,9 +76,7 @@ fn atoms(
         fraction
             .parse::<u128>()
             .map_err(|_| "invalid fractional cash")?
-            * 10_u128.pow(
-                18 - fraction.len() as u32,
-            )
+            * 10_u128.pow(18 - fraction.len() as u32)
     };
 
     whole
@@ -107,12 +86,8 @@ fn atoms(
 }
 
 fn format_atoms(atoms: u128) -> String {
-    format!(
-        "{}.{:018}",
-        atoms / SCALE,
-        atoms % SCALE,
-    )
-    .trim_end_matches('0')
-    .trim_end_matches('.')
-    .to_owned()
+    format!("{}.{:018}", atoms / SCALE, atoms % SCALE,)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
 }

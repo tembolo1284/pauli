@@ -9,11 +9,7 @@ use pauli_submit::settlement::SettlementAudit;
 use super::cash::{self, CashStatus};
 use super::context::Context;
 
-pub fn envelope(
-    context: &Context,
-    action: &str,
-    details: Value,
-) -> Value {
+pub fn envelope(context: &Context, action: &str, details: Value) -> Value {
     json!({
         "version": 1,
         "action": action,
@@ -46,11 +42,8 @@ pub fn settlement(
 
     let clean = audit.terminal_ready
         && cash.status != CashStatus::AboveCap
-        && (
-            context.inspection.mode
-                == pauli_submit::plan::PlanMode::OfflineOnly
-                || cash.status == CashStatus::WithinCap
-        );
+        && (context.inspection.mode == pauli_submit::plan::PlanMode::OfflineOnly
+            || cash.status == CashStatus::WithinCap);
 
     Ok((
         json!({

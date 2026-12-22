@@ -43,22 +43,13 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(Value, bool), Box<dyn Error>> {
-    let command = args::parse(
-        &std::env::args()
-            .skip(1)
-            .collect::<Vec<_>>(),
-    )?;
+    let command = args::parse(&std::env::args().skip(1).collect::<Vec<_>>())?;
 
     execute(command)
 }
 
-fn execute(
-    command: Command,
-) -> Result<(Value, bool), Box<dyn Error>> {
-    let context = Context::load(
-        &command.attempt,
-        &command.locks,
-    )?;
+fn execute(command: Command) -> Result<(Value, bool), Box<dyn Error>> {
+    let context = Context::load(&command.attempt, &command.locks)?;
 
     let (name, details, clean) = match command.action {
         Action::Inspect => {
@@ -87,25 +78,13 @@ fn execute(
         Action::Audit { evidence } => {
             let claim = context.accepted()?;
 
-            let evidence = VenueEvidence::load(
-                &claim,
-                evidence,
-            )?;
+            let evidence = VenueEvidence::load(&claim, evidence)?;
 
             let units = SettlementUnits::from_claim(&claim)?;
 
-            let audit = audit(
-                &claim,
-                &evidence,
-                &units,
-            )?;
+            let audit = audit(&claim, &evidence, &units)?;
 
-            let (details, clean) = report::settlement(
-                &context,
-                &claim,
-                &audit,
-                false,
-            )?;
+            let (details, clean) = report::settlement(&context, &claim, &audit, false)?;
 
             ("audit", details, clean)
         }
@@ -115,12 +94,7 @@ fn execute(
 
             let audit = recover_completion(&claim)?;
 
-            let (details, clean) = report::settlement(
-                &context,
-                &claim,
-                &audit,
-                true,
-            )?;
+            let (details, clean) = report::settlement(&context, &claim, &audit, true)?;
 
             ("verify", details, clean)
         }
@@ -130,11 +104,7 @@ fn execute(
             {
                 let claim = context.accepted()?;
 
-                let observation =
-                    pauli_submit::monitor::monitor_live(
-                        &claim,
-                        env,
-                    )?;
+                let observation = pauli_submit::monitor::monitor_live(&claim, env)?;
 
                 (
                     "observe",
@@ -152,9 +122,7 @@ fn execute(
             {
                 let _ = env;
 
-                return Err(
-                    "observe requires live-trading feature".into(),
-                );
+                return Err("observe requires live-trading feature".into());
             }
         }
 
@@ -162,9 +130,7 @@ fn execute(
             #[cfg(feature = "live-trading")]
             {
                 if output.symlink_metadata().is_ok() {
-                    return Err(
-                        "evidence output already exists".into(),
-                    );
+                    return Err("evidence output already exists".into());
                 }
 
                 let parent = output
@@ -173,35 +139,19 @@ fn execute(
                     .ok_or("explicit evidence directory required")?
                     .canonicalize()?;
 
-                let claims = context
-                    .path
-                    .parent()
-                    .ok_or("missing claim parent")?;
+                let claims = context.path.parent().ok_or("missing claim parent")?;
 
-                if parent.starts_with(claims)
-                    || parent.starts_with(
-                        command.locks.canonicalize()?,
-                    )
-                {
-                    return Err(
-                        "evidence output must be outside claim \
+                if parent.starts_with(claims) || parent.starts_with(command.locks.canonicalize()?) {
+                    return Err("evidence output must be outside claim \
                          and lock directories"
-                            .into(),
-                    );
+                        .into());
                 }
 
                 let claim = context.accepted()?;
 
-                let evidence =
-                    pauli_submit::evidence::capture_live(
-                        &claim,
-                        env,
-                    )?;
+                let evidence = pauli_submit::evidence::capture_live(&claim, env)?;
 
-                evidence.save_new(
-                    &claim,
-                    &output,
-                )?;
+                evidence.save_new(&claim, &output)?;
 
                 (
                     "capture",
@@ -217,19 +167,10 @@ fn execute(
             {
                 let _ = (env, output);
 
-                return Err(
-                    "capture requires live-trading feature".into(),
-                );
+                return Err("capture requires live-trading feature".into());
             }
         }
     };
 
-    Ok((
-        report::envelope(
-            &context,
-            name,
-            details,
-        ),
-        clean,
-    ))
+    Ok((report::envelope(&context, name, details), clean))
 }

@@ -8,10 +8,8 @@ use serde_json::Value;
 
 #[test]
 fn fictional_cash_cases() {
-    let cases: Vec<Value> = serde_json::from_str(
-        include_str!("../fixtures/pilot-posttrade-cash.json"),
-    )
-    .unwrap();
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../fixtures/pilot-posttrade-cash.json")).unwrap();
 
     for case in cases {
         let report = assess(
@@ -22,10 +20,7 @@ fn fictional_cash_cases() {
         )
         .unwrap();
 
-        assert_eq!(
-            serde_json::to_value(report.status).unwrap(),
-            case["status"],
-        );
+        assert_eq!(serde_json::to_value(report.status).unwrap(), case["status"],);
 
         assert_eq!(
             report.recovered_value_plus_commission,
@@ -50,24 +45,12 @@ fn malformed_amounts_are_not_zero() {
         "1844674407370955161600000",
     ] {
         assert!(
-            assess(
-                invalid,
-                "0",
-                Some(2500),
-                true,
-            )
-            .is_err(),
+            assess(invalid, "0", Some(2500), true,).is_err(),
             "{invalid}",
         );
 
         assert!(
-            assess(
-                "0",
-                invalid,
-                Some(2500),
-                true,
-            )
-            .is_err(),
+            assess("0", invalid, Some(2500), true,).is_err(),
             "{invalid}",
         );
     }
@@ -77,39 +60,16 @@ fn malformed_amounts_are_not_zero() {
 fn sum_overflow_fails_closed() {
     let large = "340282366920938463463";
 
-    assert!(
-        assess(
-            large,
-            large,
-            Some(2500),
-            true,
-        )
-        .is_err()
-    );
+    assert!(assess(large, large, Some(2500), true,).is_err());
 }
 
 #[test]
 fn equivalent_decimal_spellings_normalize() {
-    let report = assess(
-        "00024.7500",
-        "0.25000",
-        Some(2500),
-        true,
-    )
-    .unwrap();
+    let report = assess("00024.7500", "0.25000", Some(2500), true).unwrap();
 
-    assert_eq!(
-        report.status,
-        CashStatus::WithinCap,
-    );
+    assert_eq!(report.status, CashStatus::WithinCap,);
 
-    assert_eq!(
-        report.recovered_value,
-        "24.75",
-    );
+    assert_eq!(report.recovered_value, "24.75",);
 
-    assert_eq!(
-        report.recovered_commission,
-        "0.25",
-    );
+    assert_eq!(report.recovered_commission, "0.25",);
 }
