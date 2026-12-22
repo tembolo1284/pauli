@@ -1,13 +1,12 @@
-//! Read-only rehearsal against the actual Coinbase venue.
-//!
-//! No submission transport is constructed.
-//! No order or cancellation claim is created.
+//! View-only rehearsal and shared final market policy.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::time::Instant;
 
 use pauli_coinbase::PublicClient;
 use pauli_coinbase::authenticated::{PreviewRequest, ReadOnlyClient};
+use pauli_coinbase::book::TopOfBook;
+use pauli_core::instrument::InstrumentSpec;
 use pauli_core::{PriceTicks, Side};
 use pauli_intent::collection::collect_context;
 use pauli_intent::market::{MarketPolicy, check_post_only_limit};
@@ -16,10 +15,50 @@ use serde::Serialize;
 use crate::account_lock::PortfolioLease;
 use crate::approval::ApprovedPlan;
 use crate::final_checks::{FinalPolicy, FinalSnapshot, FinalValidator, SnapshotValidator};
+use crate::live::paths::checked_paths;
 use crate::pilot::{PilotCost, PilotReview};
+use crate::plan::PlanDraft;
 use crate::trading::TradingSession;
 use crate::transport::TransportMode;
 use crate::{SubmitError, failure, now_millis};
+
+pub(crate) const FINAL_POLICY: FinalPolicy = FinalPolicy {
+    max_snapshot_age_ms: 15_000,
+    max_book_age_ms: 5_000,
+    fee_buffer_basis_points: 100,
+};
+
+pub fn check_pilot_book(
+    plan: &PlanDraft,
+    spec: &InstrumentSpec,
+    book: &TopOfBook,
+    now: u64,
+) -> Result<(), SubmitError> {
+    plan.validate(now)?;
+
+    let units = plan
+        .historical_instrument()?
+        .ok_or_else(|| failure("missing historical execution units"))?;
+
+    if book.product_id != plan.product_id() {
+        return Err(failure("book differs from approved product"));
+    }
+
+    check_post_only_limit(
+        spec,
+        book,
+        Side::Buy,
+        PriceTicks::new(units.price_ticks).map_err(convert)?,
+        now,
+        MarketPolicy {
+            max_quote_age_ms: FINAL_POLICY.max_book_age_ms,
+            max_round_trip_ms: 10_000,
+            max_future_skew_ms: 2_000,
+            max_spread_basis_points: 100,
+        },
+    )
+    .map_err(convert)
+}
 
 #[derive(Debug, Serialize)]
 pub struct PilotRehearsal {
@@ -43,146 +82,118 @@ pub fn rehearse(
     claim_directory: impl AsRef<Path>,
     lock_directory: impl AsRef<Path>,
 ) -> Result<PilotRehearsal, SubmitError> {
-    // Invalid or expired evidence must fail before credentials
-    // are loaded or network connections are opened.
+    let start = Instant::now();
+
     review.validate(now_millis()?)?;
 
-    let claim_directory = existing_directory(claim_directory.as_ref(), "claim directory")?;
+    let plan = review.plan();
 
-    let lock_directory = existing_directory(lock_directory.as_ref(), "lock directory")?;
+    let (claims, locks) = checked_paths(claim_directory.as_ref(), lock_directory.as_ref())?;
 
-    if claim_directory == lock_directory {
-        return Err(failure("claim and lock directories must be distinct"));
-    }
+    let lease = PortfolioLease::acquire(locks, plan.portfolio_id())?;
 
-    let lease = PortfolioLease::acquire(&lock_directory, review.plan().portfolio_id())?;
+    review.check_local_admission(&claims, &lease, now_millis()?)?;
 
-    review.check_local_admission(&claim_directory, &lease, now_millis()?)?;
+    let env = env_file.as_ref();
 
-    let env_file = env_file.as_ref();
+    let history = TradingSession::readonly_from_env_file(env)?;
 
-    // This restricted session uses the View-only credential
-    // variables and disables its order-management POST path.
-    let history = TradingSession::readonly_from_env_file(env_file)?;
+    let scan = || {
+        if history.permissions()?.portfolio_uuid != plan.portfolio_id() {
+            return Err(failure(
+                "View-only portfolio differs from reviewed portfolio",
+            ));
+        }
 
-    let permission = history.permissions()?;
+        history.ensure_no_open_orders()
+    };
 
-    if permission.portfolio_uuid != review.plan().portfolio_id() {
-        return Err(failure(
-            "View-only key portfolio differs from reviewed portfolio",
-        ));
-    }
+    scan()?;
 
-    history.ensure_no_open_orders()?;
+    let admission = start.elapsed();
 
-    let readonly = ReadOnlyClient::from_env_file(env_file).map_err(convert)?;
+    let view = ReadOnlyClient::from_env_file(env).map_err(convert)?;
 
     let public = PublicClient::new().map_err(convert)?;
 
-    let collected =
-        collect_context(&public, &readonly, review.plan().product_id()).map_err(convert)?;
+    let data = collect_context(&public, &view, plan.product_id()).map_err(convert)?;
 
-    if collected.context.binding.portfolio_id != review.plan().portfolio_id()
-        || !collected.context.binding.can_view
-        || collected.context.binding.can_trade
-        || collected.context.binding.can_transfer
+    let binding = &data.context.binding;
+
+    if binding.portfolio_id != plan.portfolio_id()
+        || !binding.can_view
+        || binding.can_trade
+        || binding.can_transfer
     {
         return Err(failure("read-only portfolio or permission mismatch"));
     }
 
-    // Preview the unchanged, previously reviewed payload.
-    let request =
-        PreviewRequest::from_order_payload(review.plan().payload().clone()).map_err(convert)?;
+    let request = PreviewRequest::from_order_payload(plan.payload().clone()).map_err(convert)?;
 
-    let preview = readonly.preview_order(&request).map_err(convert)?;
+    let cost = review.check_preview(&view.preview_order(&request).map_err(convert)?)?;
 
-    let cost = review.check_preview(&preview)?;
+    let preview = start.elapsed();
 
-    let latest_permission = history.permissions()?;
+    scan()?;
 
-    if latest_permission.portfolio_uuid != review.plan().portfolio_id() {
-        return Err(failure("portfolio scope changed during rehearsal"));
-    }
+    let book = public.get_top_of_book(plan.product_id()).map_err(convert)?;
 
-    history.ensure_no_open_orders()?;
+    check_pilot_book(plan, &data.instrument, &book, now_millis()?)?;
 
-    let book = public
-        .get_top_of_book(review.plan().product_id())
-        .map_err(convert)?;
-
-    let units = review
-        .plan()
-        .historical_instrument()?
-        .ok_or_else(|| failure("pilot review lacks historical execution units"))?;
-
-    let price = PriceTicks::new(units.price_ticks).map_err(convert)?;
-
-    check_post_only_limit(
-        &collected.instrument,
-        &book,
-        Side::Buy,
-        price,
-        now_millis()?,
-        MarketPolicy {
-            max_quote_age_ms: 5_000,
-            max_round_trip_ms: 10_000,
-            max_future_skew_ms: 2_000,
-            max_spread_basis_points: 100,
-        },
-    )
-    .map_err(convert)?;
-
-    // The existing snapshot validator accepts ApprovedPlan.
-    // Construct an in-memory OfflineOnly test authorization.
-    // It is never saved and is never eligible for live submission.
-    let offline_approval = ApprovedPlan::approve(
-        review.plan().clone(),
+    let offline = ApprovedPlan::approve(
+        plan.clone(),
         "pilot-rehearsal",
-        &review.plan().confirmation_text(),
+        &plan.confirmation_text(),
         now_millis()?,
     )?;
 
     let mut validator = SnapshotValidator {
         snapshot: FinalSnapshot {
-            context: collected.context,
+            context: data.context,
             book,
         },
-        policy: FinalPolicy {
-            max_snapshot_age_ms: 15_000,
-            max_book_age_ms: 5_000,
-            fee_buffer_basis_points: 100,
-        },
+        policy: FINAL_POLICY,
     };
 
-    validator.check(&offline_approval, TransportMode::Simulator, now_millis()?)?;
+    validator.check(&offline, TransportMode::Simulator, now_millis()?)?;
 
-    let available = validator
+    let available_usd = validator
         .snapshot
         .context
         .balances
         .iter()
-        .find(|balance| balance.currency == "USD")
+        .find(|b| b.currency == "USD")
         .ok_or_else(|| failure("missing USD balance"))?
         .available
         .clone();
 
-    cost.check_available(&available)?;
+    cost.check_available(&available_usd)?;
 
-    // Recheck admission while retaining portfolio ownership.
-    review.check_local_admission(&claim_directory, &lease, now_millis()?)?;
+    review.check_local_admission(&claims, &lease, now_millis()?)?;
 
     let checked_at_ms = now_millis()?;
 
     review.validate(checked_at_ms)?;
 
-    validator.check(&offline_approval, TransportMode::Simulator, checked_at_ms)?;
+    validator.check(&offline, TransportMode::Simulator, checked_at_ms)?;
+
+    let total = start.elapsed();
+
+    eprintln!(
+        "Rehearsal ms: admission={} snapshot_preview={} final={} total={} review_remaining={}",
+        admission.as_millis(),
+        (preview - admission).as_millis(),
+        (total - preview).as_millis(),
+        total.as_millis(),
+        plan.expires_at_ms().saturating_sub(checked_at_ms)
+    );
 
     Ok(PilotRehearsal {
         mode: "coinbase-read-only-rehearsal",
-        product_id: review.plan().product_id().to_owned(),
-        client_order_id: review.plan().client_order_id().to_owned(),
+        product_id: plan.product_id().to_owned(),
+        client_order_id: plan.client_order_id().to_owned(),
         checked_at_ms,
-        available_usd: available,
+        available_usd,
         cost,
         view_only: true,
         local_admission_clear: true,
@@ -191,17 +202,6 @@ pub fn rehearse(
         cancellation_requests: 0,
         order_claim_created: false,
     })
-}
-
-fn existing_directory(path: &Path, label: &str) -> Result<PathBuf, SubmitError> {
-    let metadata =
-        fs::symlink_metadata(path).map_err(|_| failure(format!("{label} must already exist")))?;
-
-    if !metadata.file_type().is_dir() {
-        return Err(failure(format!("{label} must be a regular directory",)));
-    }
-
-    fs::canonicalize(path).map_err(convert)
 }
 
 fn convert(error: impl std::fmt::Display) -> SubmitError {

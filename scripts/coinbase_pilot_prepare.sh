@@ -1,34 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 umask 077
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 cd -- "$ROOT"
 
 source "$ROOT/scripts/coinbase_pilot_common.sh"
 
-(( $# == 4 )) && [[ "$1" == "--authorize-only" ]] ||
+(( $# == 4 )) && [[ "$1" == --authorize-only ]] ||
     pilot_die "expected --authorize-only PRODUCT BUDGET_USD OPERATOR_LABEL"
 
-PRODUCT="$2"
-BUDGET="$3"
-OPERATOR="$4"
+product="$2"
+budget="$3"
+operator="$4"
 
-pilot_require_product "$PRODUCT"
+pilot_require_product "$product"
 
-pilot_require_budget "$BUDGET"
+pilot_require_budget "$budget"
 
-[[ "$OPERATOR" =~ ^[A-Za-z0-9._-]{1,64}$ ]] ||
-    pilot_die "invalid operator audit label"
+[[ "$operator" =~ ^[A-Za-z0-9._-]{1,64}$ ]] ||
+    pilot_die "invalid operator label"
 
-pilot_require_credentials
+root=artifacts/coinbase-pilot-prepare
 
-ARTIFACT_ROOT=artifacts/coinbase-pilot-prepare
+check_inputs() {
+    pilot_require_credentials
 
-pilot_require_artifact_root "$ARTIFACT_ROOT"
+    pilot_require_artifact_root "$root"
 
-# Prebuild all components before starting the evidence clock.
+    local tracked
+
+    tracked="$(git ls-files -- "$root")" ||
+        pilot_die "cannot check tracked artifacts"
+
+    [[ -z "$tracked" ]] ||
+        pilot_die "tracked preparation artifacts"
+}
+
+check_inputs
 
 cargo build --offline --locked \
     -p pauli-intent \
@@ -40,49 +51,57 @@ cargo build --offline --locked \
     --example pilot_authorize \
     --example pilot_submit
 
-mkdir -p -- "$ARTIFACT_ROOT"
+check_inputs
 
-RUN="$(mktemp -d "$ARTIFACT_ROOT/run-XXXXXXXX")"
+mkdir -p -- "$root"
 
-EVIDENCE="$RUN/preview.json"
-APPROVAL="$RUN/approved.json"
+run="$(mktemp -d "$root/run-XXXXXXXX")"
 
-printf 'Preparation directory: %s\n' "$RUN"
+evidence="$run/preview.json"
 
-printf '%s\n' \
-    "This command may create a local live approval," \
-    "but cannot send an order."
+approval="$run/approved.json"
+
+printf 'Preparation directory: %s\n' "$run"
+
+printf 'Interactive local approval only. No order will be sent.\n'
 
 cargo run --offline --locked \
     -p pauli-intent \
-    --example market_preview \
-    -- .env_dev \
-       "$PRODUCT" \
-       --budget-usd \
-       "$BUDGET" \
-       "$EVIDENCE"
+    --example market_preview -- \
+    .env_dev \
+    "$product" \
+    --budget-usd \
+    "$budget" \
+    "$evidence"
 
-[[ -f "$EVIDENCE" && ! -L "$EVIDENCE" ]] ||
-    pilot_die "preview evidence was not created"
+check_inputs
+
+[[ -d "$run" && ! -L "$run" &&
+   -f "$evidence" && -s "$evidence" && ! -L "$evidence" ]] ||
+    pilot_die "invalid preview evidence"
+
+[[ ! -e "$approval" && ! -L "$approval" ]] ||
+    pilot_die "approval path occupied"
 
 cargo run --offline --locked \
     -p pauli-submit \
     --features live-trading \
-    --example pilot_authorize \
-    -- --authorize-budgeted \
-       "$EVIDENCE" \
-       "$PRODUCT" \
-       "$BUDGET" \
-       "$APPROVAL" \
-       "$OPERATOR"
+    --example pilot_authorize -- \
+    --authorize-budgeted \
+    "$evidence" \
+    "$product" \
+    "$budget" \
+    "$approval" \
+    "$operator"
 
-[[ -f "$APPROVAL" && ! -L "$APPROVAL" ]] ||
-    pilot_die "approval was not created"
+[[ -f "$approval" && -s "$approval" && ! -L "$approval" ]] ||
+    pilot_die "invalid approval file"
 
-printf 'approval-created\n' > "$RUN/result.txt"
+(
+    set -C
+    printf 'approval-created\n' > "$run/result.txt"
+)
 
-printf '\nApproval file: %s\n' "$APPROVAL"
+printf 'Approval file: %s\n' "$approval"
 
-printf 'Approval expires shortly; do not extend it manually.\n'
-
-printf 'No order was submitted.\n'
+printf 'Do not extend expiry. No order was submitted.\n'
