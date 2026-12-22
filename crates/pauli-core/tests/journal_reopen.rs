@@ -2,11 +2,16 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pauli_core::codec::decode;
 use pauli_core::journal::{JournalWriter, read_records};
 use pauli_core::replay::ReplayRecord;
+
+// Keep the child process launch out of other tests' close/reopen windows.
+// A child can briefly inherit another thread's locked file before exec.
+static SPAWN: RwLock<()> = RwLock::new(());
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -47,6 +52,7 @@ fn record(sequence: u64) -> ReplayRecord {
 
 #[test]
 fn reopen_continues_sequence_without_rewriting_history() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -74,6 +80,7 @@ fn reopen_continues_sequence_without_rewriting_history() {
 
 #[test]
 fn second_writer_is_rejected_until_first_closes() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -88,6 +95,7 @@ fn second_writer_is_rejected_until_first_closes() {
 
 #[test]
 fn shared_reader_is_rejected_while_writer_is_active() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -102,6 +110,7 @@ fn shared_reader_is_rejected_while_writer_is_active() {
 
 #[test]
 fn incomplete_tail_is_rejected_without_modification() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -125,6 +134,7 @@ fn incomplete_tail_is_rejected_without_modification() {
 
 #[test]
 fn checksum_failure_blocks_reopening() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -143,6 +153,7 @@ fn checksum_failure_blocks_reopening() {
 
 #[test]
 fn record_limit_failure_does_not_change_file() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -162,6 +173,7 @@ fn record_limit_failure_does_not_change_file() {
 
 #[test]
 fn reopening_missing_file_does_not_create_it() {
+    let _guard = SPAWN.read().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 
@@ -171,6 +183,7 @@ fn reopening_missing_file_does_not_create_it() {
 
 #[test]
 fn lock_is_visible_to_another_process() {
+    let _guard = SPAWN.write().unwrap();
     let scratch = Scratch::new();
     let path = scratch.journal();
 

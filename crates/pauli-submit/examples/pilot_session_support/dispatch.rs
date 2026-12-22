@@ -1,0 +1,85 @@
+use super::{Result, audit::Snapshot, capture, files, gate, pilot_prompt};
+use pauli_coinbase::submission::SubmissionOutcome;
+use pauli_submit::execution::ExecutionDisposition;
+use pauli_submit::live::execute_budgeted_live_once_reporting;
+use pauli_submit::plan::{PlanDraft, PlanMode};
+use pilot_prompt::clock::Clock;
+use std::io::{self, Write};
+use std::path::Path;
+
+pub fn line(plan: &PlanDraft) -> String {
+    let action = match plan.mode() {
+        PlanMode::OfflineOnly => "PRACTICE SEND",
+        PlanMode::SupervisedLive => "SEND ONCE",
+    };
+    format!("{action} {}", plan.digest())
+}
+
+pub fn confirm(plan: &PlanDraft, before: &Snapshot, clock: &mut Clock) -> Result<u64> {
+    let expiry = plan.expires_at_ms();
+    let (now, _, left) = clock.sample(expiry)?;
+    plan.validate(now)?;
+    let line = line(plan);
+    println!(
+        "{:?} | BTC-USD | modeled cap 25.00 USD | {left} ms remaining",
+        plan.mode()
+    );
+    println!("{:#}", plan.payload());
+    print!("Enter the exact line to continue:\n{line}\nConfirmation: ");
+    io::stdout().flush()?;
+    let (_, start, _) = clock.sample(expiry)?;
+    pilot_prompt::exact(io::stdin().lock(), &line)?;
+    let (_, end, _) = clock.sample(expiry)?;
+    let fresh = capture::collect(before.binding.clone(), "preflight")?;
+    gate::unchanged(before, &fresh)?;
+    plan.validate(clock.sample(expiry)?.0)?;
+    Ok(end - start)
+}
+
+pub fn send(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
+    let mut clock = Clock::begin()?;
+    let decision = files::load(dir, "decision.json")?;
+    let (a, before) = gate::approved(dir, &decision, clock.start)?;
+    let expiry = a.plan().expires_at_ms();
+    println!("LIVE ORDER. This can transmit one real Coinbase buy.");
+    confirm(a.plan(), &before, &mut clock)?;
+    if files::load(dir, "decision.json")? != decision {
+        return Err("decision changed".into());
+    }
+    gate::approved(dir, &decision, clock.sample(expiry)?.0)?;
+    let original = dir.join("approved.json");
+    a.save_new(&original)?;
+    println!("Original approval: {}", original.display());
+    io::stdout().flush()?;
+    a.validate(clock.sample(expiry)?.0)?;
+    let receipt = execute_budgeted_live_once_reporting(a, ".env_dev", claims, locks, |path| {
+        let mut out = io::stdout().lock();
+        writeln!(out, "Original attempt claim: {}", path.display())?;
+        out.flush()?;
+        files::save(dir, "attempt.json", &serde_json::json!({"attempt": path}))
+            .map_err(|_| io::Error::other("cannot persist claim path"))
+    })?;
+    eprintln!("Disposition: {:?}", receipt.disposition);
+    let saved = receipt.outcome_record.map_err(|e| {
+        format!("outcome persistence failed: {e}. Preserve the response and inspect the claim")
+    })?;
+    println!("Outcome: {}", saved.display());
+    match receipt.disposition {
+        ExecutionDisposition::Attempted(SubmissionOutcome::Accepted(order)) => {
+            println!(
+                "Accepted {}. Monitor the original attempt.",
+                order.venue_order_id
+            );
+            Ok(())
+        }
+        ExecutionDisposition::Attempted(SubmissionOutcome::Uncertain(_)) => {
+            Err("uncertain outcome. Resolve the original identity".into())
+        }
+        ExecutionDisposition::Attempted(SubmissionOutcome::Declined(_)) => {
+            Err("declined. Preserve the evidence for review".into())
+        }
+        ExecutionDisposition::NotSentThisRun { .. } => {
+            Err("not sent by this run. Inspect the claim and marker".into())
+        }
+    }
+}

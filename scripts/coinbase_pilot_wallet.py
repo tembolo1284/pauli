@@ -25,7 +25,7 @@ def invoke(*args):
     return json.loads(cargo("run", WALLET, "--", *args))
 
 
-def baseline():
+def start():
     paths.credentials(ROOT)
     for sub in ("claims", "locks"):
         paths.require_ignored(ROOT, paths.directory(ROOT / "artifacts/coinbase-live" / sub))
@@ -43,6 +43,11 @@ def baseline():
     for key in ("usd", "btc"):
         b = before[key]
         print(f"{key.upper()} available={b['available']} held={b['held']}")
+    return run
+
+
+def baseline():
+    start()
     return 0
 
 
