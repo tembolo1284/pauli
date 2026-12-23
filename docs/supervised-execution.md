@@ -1,74 +1,41 @@
 # Supervised BTC-USD execution
 
 See [Operations](operations.md), [Persistence](persistence.md) and
-[Post-trade](pilot-posttrade.md). Real execution and authenticated
-production riskrt authorization remain unverified.
+[Post-trade](pilot-posttrade.md). Production order execution and authenticated
+riskrt authorization remain unverified. No diagnostic authorizes trading.
 
-## Practice
+## Read-only diagnostics
 
-Use an interactive terminal in the original checkout with private ignored
-.env_dev and the existing claims and locks. Keep live execution on hold
-while host time is unstable. Start one fresh practice.
+From the original checkout, inspect one historical wallet run by its exact
+name. For example, to review the earlier post-only rejection, run
 
-    python3 scripts/coinbase_pilot_session.py practice-start
+    python3 scripts/pilot_preview_diagnostic.py run-04udvcqe
 
-The default initial offset is 5 basis points below bid. For a separate
-experiment, practice-start accepts 5 to 50 whole basis points.
+The tool checks the saved record checksum and reports a limited summary.
+Exit 0 means it could report the record, even for a rejected preview.
+The combined decision covers local, market, budget and venue checks.
+The record may lack enough information to distinguish all local causes.
+A preview ID alone proves nothing about acceptance. On market_preview
+failure the wallet wrapper reports available evidence and still stops.
+Never reuse a failed preview or reprice a reviewed payload.
 
-    python3 scripts/coinbase_pilot_session.py practice-start --offset-bps 15
+Check the host separately, especially after WSL suspend or resume.
 
-The wrapper builds first and captures a fresh preview and wallet baseline.
-The first process checks trading-key scope and rehearses with the View-only
-key. Review the payload, portfolio, modeled cost, fees and expiry.
-Enter the displayed PRACTICE ONE ORDER line. It saves practice-handoff.json
-and prints the complete practice-finish command. Check its run name and
-run that exact command from the same checkout.
+    timedatectl timesync-status
+    python3 scripts/coinbase_pilot_clock.py --seconds 120
+    timedatectl timesync-status
 
-The second process reloads the offline review and exclusively creates
-practice-resume.json. Review the payload again and enter the exact
-PRACTICE SEND line. It checks both accounts and performs three View-only
-rounds. Success writes practice.json under artifacts/coinbase-pilot-wallet/run-*
-and prints SPLIT PRACTICE PASSED. Neither step authorizes, claims, submits
-or cancels. Practice cannot become a live session.
+Compare the two NTP offsets and packet counts. The local monitor compares
+elapsed wall, monotonic and boot time. It reports maximum interval and
+cumulative differences. The signed monotonic-minus-raw delta is diagnostic
+only. Review long sampling gaps separately. Exit 3 flags a reversal or
+difference over 100 ms. Exit 2 means invalid input or unavailable clocks.
+Exit 0 only describes the sampled window. Local clocks can share errors,
+and samples cannot establish absolute UTC accuracy. Keep live execution
+on hold during unexplained clock steps or unstable synchronization.
 
-For both prompts in one process without the trading-key check, use
-
-    python3 scripts/coinbase_pilot_session.py practice
-
-Never automate input or rush a review. Late input fails when read.
-On interruption, expiry or a dirty preview including
-PREVIEW_INVALID_LIMIT_PRICE_POST_ONLY, preserve the run. Start fresh
-for another practice. Never remove markers, reprice a reviewed order
-or disable post-only. A wider offset can still become marketable.
-
-## Session clock
-
-Expiry is the earlier of draft creation plus 30 seconds and evidence
-recording plus 60 seconds. Both prompts use the original UTC deadline.
-Linux sessions compare UTC elapsed time, /proc/uptime and a local Instant.
-Reserve 10 ms once for uptime truncation. The largest elapsed estimate
-wins. A process change never renews the budget.
-
-Split practice and live decisions require readable Linux procfs and the
-same boot ID. Handoffs retain its hash, original and saved samples, elapsed
-budget and expiry. Records without a clock cannot resume.
-
-A sampled reversal, changed boot, expiry or divergence over 100 ms between
-UTC and uptime or local elapsed time and uptime stops the session.
-Sampling cannot detect all transient steps or shared clock errors.
-The divergence limit never extends expiry.
-
-In split practice, clock_version 2 uses milliseconds throughout.
-
-- setup_ms includes draft, baseline verification and key check.
-- handoff_ms measures uptime from checkpoint to restore including shell
-  and startup. handoff_wall_ms is the corresponding UTC diagnostic.
-- total_ms includes both inputs and the gap. Its sum with remaining_ms
-  equals deadline_ms minus start_ms. Nested timing brackets the final
-  probe. Initial preview, wallet capture, live persistence, transmission
-  and response are outside practice timing.
-
-## Independent diagnostics
+Independent authenticated checks use the existing private ignored .env_dev,
+claims and locks. Keep each run separate.
 
     bash scripts/coinbase_pilot_key_check.sh
     bash scripts/coinbase_pilot_rehearsal.sh BTC-USD 25.00 artifacts/coinbase-live/claims artifacts/coinbase-live/locks
@@ -76,16 +43,63 @@ In split practice, clock_version 2 uses milliseconds throughout.
     python3 scripts/coinbase_pilot_timing.py --practice-only
     python3 scripts/coinbase_pilot_wallet.py baseline
 
-Keep runs separate. Standalone timing measures three checks with zero
-or one prompt. Older prepare, approval and submission examples do not
-inherit the session handoff guard. Never pass session approvals to them.
+## Practice
 
-## Policy and live decisions
+Use an interactive terminal. Start one fresh run.
 
-One BTC-USD post-only GTC limit buy with a 25.00 USD modeled cap including
-fees. Round notional up to cents and add a 1% reserve rounded up to cents.
-Preview commission must stay within 1% of exact notional. Both available
-USD and the cap must cover modeled cost and preview total. Fees are estimates.
+    python3 scripts/coinbase_pilot_session.py practice-start
+
+The initial offset defaults to 5 basis points below bid. Only practice-start
+accepts a custom offset of 5 to 50 whole basis points. A separate experiment
+can use the following command.
+
+    python3 scripts/coinbase_pilot_session.py practice-start --offset-bps 15
+
+Review the new preview, wallet baseline, portfolio, modeled cap, fees and
+expiry. The first process checks trading-key permissions and performs a
+View-only rehearsal. Enter the displayed PRACTICE ONE ORDER line. It saves
+practice-handoff.json. Check the run name and execute the exact printed
+practice-finish command from the same checkout.
+
+The second process creates practice-resume.json exclusively. Review the
+payload again and enter the displayed PRACTICE SEND line. It checks both
+accounts and performs three View-only rounds. Success saves practice.json
+under artifacts/coinbase-pilot-wallet/run-* and prints SPLIT PRACTICE PASSED.
+Neither action authorizes, claims, submits or cancels an order.
+
+For both prompts in one process without the trading-key check, use
+
+    python3 scripts/coinbase_pilot_session.py practice
+
+Never automate input or rush review. Late input fails when read. On expiry,
+interruption or a dirty preview preserve the run. A new practice requires
+fresh evidence. Never remove markers or disable post-only. A practice run
+cannot become a live session.
+
+## Deadline and policy
+
+Expiry is the earlier of draft creation plus 30 seconds and evidence
+recording plus 60 seconds. Both prompts share one original deadline.
+Linux sessions compare UTC elapsed time, /proc/uptime and a local Instant.
+Reserve 10 ms once for uptime truncation. The largest elapsed estimate wins.
+
+Split practice and live decisions require Linux procfs and the same boot ID.
+A handoff preserves its hash, original and saved samples, elapsed budget and
+expiry. Missing clock evidence, sampled reversal, boot change, expiry or
+divergence above 100 ms against uptime stops the session.
+
+Clock version 2 reports milliseconds. setup_ms includes draft, baseline
+verification and key check. handoff_ms measures boot-relative time across
+processes. handoff_wall_ms is the UTC comparison. total_ms plus remaining_ms
+equals deadline_ms minus start_ms. Nested timing covers the final probe.
+Initial preview, wallet capture, live persistence and transport are outside
+practice timing.
+
+The session supports one BTC-USD post-only GTC limit buy with a 25.00 USD
+modeled cap including fees. Round notional up to cents and add a 1% reserve
+rounded up to cents. Preview commission must stay within 1% of exact
+notional. Available USD and the cap must cover modeled cost and preview
+total. Fees are estimates.
 
 The baseline must finish within 15 seconds before draft creation. Reject
 holds, changed accounts or balance movement at wallet recheck. Venue limits
@@ -94,8 +108,11 @@ future skew, 100 basis points of spread and 15 seconds of snapshot age.
 Check historical units, tick alignment and limit at or below bid. Require
 View and Trade without Transfer and matching portfolio scope.
 
-Only a separately authorized pilot may use these actions. Keep both out
-of test scripts.
+## Separately authorized live operations
+
+Before authorization agree on a monitoring and cancellation procedure.
+A GTC order can remain working after the review window. An observation
+period does not automatically cancel it. Keep live actions out of tests.
 
 1. authorize-only takes an operator label, starts fresh, checks scope,
    rehearses and requires exact live confirmation. It saves decision.json
@@ -105,34 +122,30 @@ of test scripts.
    baseline, preview and rehearsal, restores the clock, requires a separate
    SEND ONCE confirmation and checks the wallet again.
 
-Exclusive approved.json precedes execution. The engine holds the portfolio
-lease through the outcome write attempt. Session time checks surround
-validation before claim, after claim and after the durable send marker.
-Each phase checks permissions, portfolio, admission, history, balances,
-product, preview and book. The callback reports the claim and saves
-attempt.json before the marker. A final clock check precedes transport.
-
-## Clock failures and outcome evidence
-
-The execution engine compares the post-marker UTC sample with the marker
-time. If it went backwards, transport is skipped. The claim and marker
-remain blocking. Never delete them or repeat the send.
-
-After transport, expiry alone does not discard a response. If the final UTC
-sample precedes the pre-send sample, the receipt retains the classification
-and reports a storage error. No invalid outcome timestamp is written.
-
-On outcome storage error, the session tries to save response-review.json
-in the original wallet run. Preserve terminal output even if this write
-fails. This diagnostic cannot establish acceptance, release admission or
-authorize a retry. Inspect canonical state first. A failed sync may leave
-a file present. Stop for manual review on unreadable or conflicting records.
+Never pass session approvals to standalone submission examples. They do
+not inherit the session handoff guard. Exclusive approved.json precedes
+execution. The portfolio lease covers the outcome write attempt. Validate
+permissions, portfolio, admission, history, balances, product, preview and
+book before claim, after claim and after the durable send marker. The
+callback reports the claim and saves attempt.json before the marker.
+A final clock check precedes transport.
 
 ## Recovery and reconciliation
 
 Never repeat a send or ambiguous cancellation. Preserve the run, claim,
-response and sibling records. A marker cannot prove transmission. If the
-claim path is lost, use the original approved.json as APPROVAL_FILE.
+response and sibling records. A marker alone cannot prove transmission.
+A UTC reversal between marker and pre-send samples blocks transport and
+leaves the claim and marker blocking.
+
+After transport, expiry alone does not discard a response. A final UTC
+sample earlier than the pre-send sample prevents an inconsistent outcome
+write. The receipt retains the classification. On outcome storage error
+the session tries to save response-review.json in the original wallet run.
+Preserve terminal output even if this fails. Diagnostics cannot establish
+acceptance or release admission. A failed sync may leave a file present.
+Stop for manual review on unreadable or conflicting records.
+
+If the claim path is lost use the original approved.json as APPROVAL_FILE.
 
     cargo run --offline --locked -p pauli-submit --example pilot_locate -- "$APPROVAL_FILE"
 
@@ -142,18 +155,15 @@ Set ATTEMPT to the exact original claim path returned by Pauli.
 
 For an uncertain or missing outcome with a durable marker, follow
 [Post-trade](pilot-posttrade.md) for identity recovery by original client ID.
-No match is inconclusive. Never infer rejection from absence.
-
-After persisted acceptance or verified resolution, monitor the same order.
+No match is inconclusive. After persisted acceptance or verified resolution,
+monitor the original order.
 
     python3 scripts/coinbase_pilot_posttrade.py observe "$ATTEMPT"
 
-A GTC order may remain working. Review cancellation separately and monitor
-racing fills even after acknowledgment. After terminal status, follow
-[Post-trade](pilot-posttrade.md) to capture, audit, publish, record and verify.
-
-Use the original wallet directory as RUN and the directory printed by
-after as OBSERVATION only after verified execution completion.
+Review cancellation separately. Monitor racing fills even after acknowledgment.
+After terminal status follow [Post-trade](pilot-posttrade.md) to capture,
+audit, publish, record and verify. After verified completion use the original
+wallet directory as RUN and the directory printed by after as OBSERVATION.
 
     python3 scripts/coinbase_pilot_wallet.py after "$RUN" "$ATTEMPT"
     python3 scripts/coinbase_pilot_wallet.py verify "$OBSERVATION" "$ATTEMPT"

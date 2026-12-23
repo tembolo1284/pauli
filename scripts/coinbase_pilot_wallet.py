@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pilot_posttrade_paths as paths
+import pilot_preview_diagnostic as diagnostic
 import pilot_wallet_paths as dirs
 import pilot_wallet_store as store
 
@@ -41,8 +42,12 @@ def start(*, practice_offset_bps=None):
     preview = run / "preview.json"
     if extra:
         print(f"Practice only. Initial offset {practice_offset_bps} bps below bid.", flush=True)
-    cargo("run", MARKET, "--", paths.credentials(ROOT), "BTC-USD",
-          "--budget-usd", "25.00", preview, *extra)
+    try:
+        cargo("run", MARKET, "--", paths.credentials(ROOT), "BTC-USD",
+              "--budget-usd", "25.00", preview, *extra)
+    except subprocess.CalledProcessError:
+        print(diagnostic.describe(preview), file=sys.stderr)
+        raise
     paths.credentials(ROOT)
     before = invoke("before", paths.regular(preview))
     store.save(run / "before.json", before)
