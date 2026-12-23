@@ -27,10 +27,14 @@ pub mod live;
 #[cfg(feature = "live-trading")]
 mod trading;
 
+mod publication;
+
+pub(crate) use publication::write_new;
+
 use std::error::Error;
 use std::fmt;
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -83,46 +87,4 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, SubmitError> {
     }
 
     serde_json::from_slice(&bytes).map_err(|_| failure("invalid JSON file"))
-}
-
-pub(crate) fn write_new(path: &Path, value: &Value) -> Result<(), SubmitError> {
-    let bytes =
-        serde_json::to_vec_pretty(value).map_err(|_| failure("cannot encode output file"))?;
-
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(failure("output file exceeds size limit"));
-    }
-
-    let mut options = OpenOptions::new();
-
-    options.write(true).create_new(true);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        options.mode(0o600);
-    }
-
-    let mut file = options
-        .open(path)
-        .map_err(|error| failure(format!("cannot create output file: {error}")))?;
-
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| failure(format!("cannot synchronize output file: {error}")))?;
-
-    #[cfg(unix)]
-    {
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-
-        File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| failure(format!("cannot synchronize output directory: {error}")))?;
-    }
-
-    Ok(())
 }

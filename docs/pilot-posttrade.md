@@ -1,269 +1,184 @@
-# Coinbase Pilot Post-Trade Runbook
+# Coinbase pilot operator runbook
 
-Companion to [Operations](operations.md) and
-[Supervised Execution](supervised-execution.md).
+Use [Supervised execution](supervised-execution.md) for host checks, credentials,
+rehearsal, practice and offline validation. See [Persistence](persistence.md)
+for record formats. This procedure grants no trading authority.
 
-Applies to the budgeted BTC-USD or ETH-USD
-single-order pilot.
+## Before a live decision
 
-## 1. Scope
+Use the original Pauli checkout and existing ignored state. Keep the portfolio
+quiet. Keep Coinbase Advanced Open Orders and order history accessible
+independently of Pauli. Stay present until the order reaches a verified terminal state.
+If a remainder is working, review cancellation immediately. A GTC order can
+outlive the approval and closing a terminal does nothing to the order.
 
-The first live order has not yet been established.
+    cd /home/paullopez/rust-workspace/pauli
+    umask 077
+    LOCKS=artifacts/coinbase-live/locks
+    cargo fmt --all -- --check
+    TMPDIR="$PWD/artifacts" cargo test --offline --locked -p pauli-submit --lib publication::tests
 
-The funded read-only rehearsal and explicit
-budgeted approval remain mandatory before
-submission. This batch does not change these gates.
+Use trusted local storage with room for evidence, hard links and directory
+sync. The shared submission writer syncs a private file before linking it to
+an unoccupied final name. A failed sync can leave a complete name visible.
+Leave any .pauli-*.tmp files from interrupted writes alone. Never promote them,
+remove claims, edit records, change state directories or reset locks.
 
-The new example reads previously saved claims
-using the same portfolio lease.
+Run the full offline validation in [Supervised execution](supervised-execution.md),
+including the post-trade demo and nine-case restart drill. On this WSL host,
+review current Windows time source, last sync and offset from PowerShell.
 
-It can query a known order and capture targeted
-fills using the View-only key.
+    Get-Service -Name W32Time
+    w32tm.exe /query /status /verbose
+    w32tm.exe /stripchart /computer:time.windows.com /dataonly /samples:15 /period:2
 
-It cannot:
+In WSL, check clock continuity after restart or resume. The local 100 ms
+divergence limit measures elapsed time. Check UTC offset separately.
+Use one command at a time and stop on unexplained drift or any failure.
 
-- Submit an order.
-- Cancel an order.
-- Resolve an uncertain submission identity.
-- Publish a terminal checkpoint.
-- Record execution completion.
-- Authorize another trade.
+    python3 scripts/coinbase_pilot_clock.py --seconds 300
+    bash scripts/coinbase_pilot_key_check.sh
+    bash scripts/coinbase_pilot_rehearsal.sh BTC-USD 25.00 artifacts/coinbase-live/claims "$LOCKS"
+    python3 scripts/coinbase_pilot_timing.py --measure-only
+    python3 scripts/coinbase_pilot_session.py practice-start
 
-Reports do not release reservations, change
-portfolio admission, or constitute independent
-wallet or accounting reconciliation.
+Use only the freshly printed practice-finish command. Check matching portfolio
+scopes, the View-only history scan, available cash, zero holds, admission
+and review time remaining. Expect no claim, authorization, submission or
+cancellation. Key verification checks permissions. The live path also scans
+history using the trading key before claiming. Never bypass a veto.
+The preview simulates risk approval. Production riskrt remains separate.
 
-## 2. Offline Validation
+## Only for a separately authorized live session
 
-Run from the repository root:
+Use the integrated session only. Set OPERATOR to your audit label.
+With explicit authorization, the first command asks for local approval only.
 
-```bash
-cargo fmt --all
+    python3 scripts/coinbase_pilot_session.py authorize-only "$OPERATOR"
 
-cargo test --offline --locked \
-    -p pauli-submit \
-    --test pilot_posttrade_args \
-    --test pilot_posttrade_cash
+Check portfolio, client ID, BTC-USD spot BUY, exact quantity and price,
+post-only GTC, estimated fees and the 25.00 USD modeled cap. The default
+offset is 5 bps. Never carry a practice override into a live run.
 
-cargo check --offline --locked \
-    -p pauli-submit \
-    --all-targets
+Set RUN_NAME to the exact name from that decision. Only the next command
+can submit the buy. It needs a second manual confirmation. Both prompts
+share the earlier of draft plus 30 s and preview evidence plus 60 s.
 
-cargo clippy --offline --locked \
-    -p pauli-submit \
-    --all-targets \
-    -- -D warnings
+    python3 scripts/coinbase_pilot_session.py send-once "$RUN_NAME"
 
-cargo check --offline --locked \
-    -p pauli-submit \
-    --all-targets \
-    --features live-trading
+Never repeat a send. On expiry, interruption or error, stop and inspect.
+Never reprice, renew automatically or use a standalone submit example.
 
-cargo clippy --offline --locked \
-    -p pauli-submit \
-    --all-targets \
-    --features live-trading \
-    -- -D warnings
+## Find the original attempt
 
-python3 -m unittest discover \
-    -s scripts/tests \
-    -v
+Keep the original output. RUN is a directory, RUN_NAME is its basename.
+Set it for the later wallet check.
 
-bash scripts/coinbase_pilot_posttrade_demo.sh
-```
+    RUN="artifacts/coinbase-pilot-wallet/$RUN_NAME"
 
-The demo creates only fictional state under
-its own ignored artifact root.
+If the claim path is missing, locate it from the original approval.
 
-Two offline recovery observations must match
-byte for byte.
+    cargo run --offline --locked -p pauli-submit --example pilot_locate -- "$RUN/approved.json"
 
-## 3. After a Real Submission
+Set ATTEMPT to the exact original .attempt.json claim, never the wallet
+attempt.json pointer. Inspect after the submitting process has stopped.
 
-Use the exact original attempt filename printed
-by the submission program.
+    python3 scripts/coinbase_pilot_posttrade.py inspect "$ATTEMPT"
 
-Never select an attempt just because it is newest.
+- AcceptedRecorded or verified resolution with a matching target leads to observation.
+- SendStartedOutcomeMissing or UncertainRecorded requires a marker and positive identity recovery.
+- ClaimOnly, DeclineRecorded or NotSentThisRunRecorded requires review. Stop.
+- Missing, unreadable or conflicting evidence requires manual investigation.
+  Check Coinbase independently. A marker alone cannot prove transmission.
+  Save printed replies and response-review.json if present. Neither grants authority.
 
-```bash
-ATTEMPT='artifacts/coinbase-live/claims/REPLACE-WITH-EXACT.attempt.json'
+## Recover an uncertain identity
 
-python3 scripts/coinbase_pilot_posttrade.py \
-    inspect "$ATTEMPT"
-```
+Only for an eligible marked attempt without a saved resolution, use the
+View-only history scan and targeted lookup under the original lease.
 
-If acceptance was not durably recorded, do not
-send again.
+    cargo run --offline --locked -p pauli-submit --features live-trading --example resolve_order -- capture-live "$ATTEMPT" "$LOCKS" .env_dev
 
-For uncertain submission with a durable send
-marker, use the existing:
+Verify a saved resolution offline, including after restart.
 
-```text
-resolve_order capture-live ATTEMPT_FILE LOCK_DIR ENV_FILE
-```
+    cargo run --offline --locked -p pauli-submit --example resolve_order -- verify "$ATTEMPT" "$LOCKS"
 
-interface under the original portfolio lock.
+Require a unique match to the original order. No match is inconclusive.
+If unresolved, preserve everything, check the venue and escalate to support.
+Do not guess an identity or submit a replacement.
 
-A missing history match is not proof of rejection.
+## Monitor and separately authorize cancellation
 
-Preserve printed responses if saving failed.
+Observe immediately after confirmed acceptance or verified recovery.
+Each invocation makes one observation. Repeat manually while working or pending.
 
-## 4. Observe
+    python3 scripts/coinbase_pilot_posttrade.py observe "$ATTEMPT"
 
-Only after acceptance or verified resolution:
+Check the exact target, state, cumulative size and pending flag. For Working
+or PartiallyFilled with cancellation_eligible true, no prior cancel attempt
+and a new explicit operator decision, this command can cancel the remainder.
 
-```bash
-python3 scripts/coinbase_pilot_posttrade.py \
-    observe "$ATTEMPT"
-```
+    cargo run --offline --locked -p pauli-submit --features live-trading --example cancel_order -- --cancel-exact-saved-order .env_dev "$ATTEMPT" "$LOCKS" "$OPERATOR"
 
-An accepted order can remain working.
+Review the fresh target and confirm manually. Observe again after every
+result, including timeout or failure. Never repeat a cancellation. Fills
+can race an acknowledgment. For CancelPending or Unresolved, observe and
+investigate. A FAILED status requires review even if venue_terminal is true.
 
-A cancellation acknowledgment is not terminal.
+If Pauli is unavailable, independently check the original portfolio, order
+identity, size, price and status in [Coinbase Advanced](https://help.coinbase.com/en/coinbase/trading-and-funding/advanced-trade/order-management).
+Only with separate authorization, a uniquely identified open order and
+no prior or uncertain cancellation, use its individual Cancel order action.
+Never use Cancel all. Preserve timestamps and evidence. Escalate ambiguous
+cases to Coinbase Support and continue monitoring.
 
-Neither operation establishes filled quantity.
+## Reconcile and verify after restart
 
-There is no automatic polling, resubmission,
-repricing, or cancellation.
+After FILLED, CANCELLED or EXPIRED, capture a fresh order and fills scan
+after any cancellation records. Set EVIDENCE to the printed evidence_path.
 
-## 5. Capture
+    python3 scripts/coinbase_pilot_posttrade.py capture "$ATTEMPT"
+    python3 scripts/coinbase_pilot_posttrade.py audit "$ATTEMPT" --evidence "$EVIDENCE"
 
-After terminal status is observed, collect a
-fresh bracketed fill scan:
+Require stable settled observations, no pending cancel, matching lots,
+status, fill count, value and fees, terminal_ready true and WithinCap.
+Zero fills can qualify. For a discrepancy preserve actual executions and
+investigate. After review publish once, then record completion once.
 
-```bash
-python3 scripts/coinbase_pilot_posttrade.py \
-    capture "$ATTEMPT"
-```
+    cargo run --offline --locked -p pauli-submit --example complete_order -- publish "$ATTEMPT" "$EVIDENCE"
+    cargo run --offline --locked -p pauli-submit --example complete_order -- record "$ATTEMPT" "$LOCKS"
 
-The script prints the new diagnostic directory.
+If publication may have succeeded, verify the existing checkpoint first.
 
-Retain the exact venue-evidence.json path.
+    cargo run --offline --locked -p pauli-submit --features live-trading --example reconcile_order -- verify "$ATTEMPT" "${ATTEMPT%.json}.terminal"
 
-## 6. Audit
+Never republish. Stop on an incomplete directory. If verified and completion
+is absent, record once. If present, verify. Only then collect wallet balances.
 
-```bash
-EVIDENCE='artifacts/coinbase-pilot-posttrade/REPLACE-RUN/venue-evidence.json'
+    python3 scripts/coinbase_pilot_posttrade.py verify "$ATTEMPT"
+    python3 scripts/coinbase_pilot_wallet.py after "$RUN" "$ATTEMPT"
 
-python3 scripts/coinbase_pilot_posttrade.py \
-    audit "$ATTEMPT" \
-    --evidence "$EVIDENCE"
-```
+Set OBSERVATION to the exact printed directory. If after.json exists but
+wallet.json is absent, run this offline recovery command once.
 
-Cash reports add reconstructed quote trade value
-and commission using exact decimal arithmetic.
+    python3 scripts/coinbase_pilot_wallet.py audit "$OBSERVATION" "$ATTEMPT"
 
-This is a diagnostic based on venue-reported
-fields and Pauli's settlement units, not
-independent wallet cash verification.
+In a fresh shell restore the original checkout and exact paths and run
+both offline checks. Compare the reports with the first verification.
 
-| Cash status | Meaning |
-|-------------|---------|
-| Provisional | Reconciliation is incomplete |
-| NoApprovedCap | No historical cash-cap approval |
-| WithinCap | Reconciled reported total is within the cap |
-| AboveCap | Reconciled reported total exceeds the cap |
+    python3 scripts/coinbase_pilot_posttrade.py verify "$ATTEMPT"
+    python3 scripts/coinbase_pilot_wallet.py verify "$OBSERVATION" "$ATTEMPT"
 
-AboveCap requires investigation even when
-execution reconciliation agrees.
+Require completion_verified true, a matched wallet, zero holds and zero
+unexplained movement. BTC credit equals filled lots times historical increment.
+USD debit equals gross value plus USD fees. Compare available plus held.
+For zero fills expect zero movement and fees. Exit 3 means review. Other
+nonzero exits are inconclusive. Keep the diagnostic directories and manifests.
+Execution verification leaves wallet_reconciled false by design. The separate
+wallet result cannot rule out unrelated activity. Neither check authorizes
+another order or establishes Ferrumdesk accounting or riskrt release.
 
-Do not discard or suppress real executions
-because the cash audit fails.
+To check a diagnostic manifest offline, set DIAGNOSTIC to that exact report
+directory. Treat these hashes as checks for accidental changes.
 
-## 7. Publish and Record Completion
-
-Only after reviewing the evidence, use the
-existing offline completion interfaces.
-
-```bash
-cargo run --offline --locked \
-    -p pauli-submit \
-    --example complete_order -- \
-    publish "$ATTEMPT" "$EVIDENCE"
-
-cargo run --offline --locked \
-    -p pauli-submit \
-    --example complete_order -- \
-    record \
-    "$ATTEMPT" \
-    artifacts/coinbase-live/locks
-```
-
-If publication succeeded but recording failed,
-inspect the retained checkpoint.
-
-Never republish over an existing directory
-or edit the original claim.
-
-If a cancellation intent exists, the final
-evidence must postdate it.
-
-## 8. Verify Completion
-
-```bash
-python3 scripts/coinbase_pilot_posttrade.py \
-    verify "$ATTEMPT"
-```
-
-This verifies the canonical completion record
-and reconstructed execution evidence.
-
-Verification does not authorize another order.
-
-Wallet reconciliation and accounting remain
-separate responsibilities.
-
-## 9. Diagnostic Retention
-
-Every wrapper invocation creates a fresh directory
-containing stdout, stderr, and a file-hash manifest.
-
-Capture also retains venue evidence.
-
-| Exit code | Meaning |
-|-----------|---------|
-| 0 | Requested diagnostic succeeded |
-| 3 | Audit or verification requires operator review |
-| Other | Diagnostic failed |
-
-Successful inspection does not mean that
-execution is complete.
-
-No failure authorizes resubmission.
-
-To verify diagnostic files without API access:
-
-```bash
-PYTHONPATH=scripts python3 -c \
-    'import sys; from pilot_posttrade_manifest import verify; print(verify(sys.argv[1]))' \
-    artifacts/coinbase-pilot-posttrade/REPLACE-RUN
-```
-
-These hashes help detect accidental corruption,
-not a malicious local rewrite.
-
-Canonical claims, resolution, terminal and
-completion records remain authoritative.
-
-Keep diagnostics outside claims and lock
-directories.
-
-Never add them or credentials to Git.
-
-## 10. Integration Boundaries
-
-Pauli is responsible for durable execution
-and execution reconciliation.
-
-riskrt is responsible for risk reservations,
-limits, and exposure management.
-
-ferrumdesk is responsible for trade capture,
-cash accounting, positions, and accounting
-reconciliation.
-
-Dirac is responsible for strategy decisions
-and generation of order proposals.
-
-Execution completion alone does not establish
-completion of these other responsibilities.
+    PYTHONPATH=scripts python3 -c 'import sys; from pilot_posttrade_manifest import verify; print(verify(sys.argv[1]))' "$DIAGNOSTIC"
