@@ -230,18 +230,8 @@ pub fn capture_live(
 
     assess_order(claim, &info.portfolio_uuid, &before)?;
 
-    let pages = collect_pages(|cursor| {
-        let mut query = vec![
-            ("order_ids", claim.venue_order_id().to_owned()),
-            ("product_ids", claim.product_id().to_owned()),
-            ("limit", "100".to_owned()),
-        ];
-
-        if let Some(cursor) = cursor {
-            query.push(("cursor", cursor.to_owned()));
-        }
-
-        session.get("/api/v3/brokerage/orders/historical/fills", &query)
+    let pages = collect_pages(claim.venue_order_id(), |query| {
+        session.get("/api/v3/brokerage/orders/historical/fills", query)
     })?;
 
     let after = session.lookup_order(claim.venue_order_id())?;
@@ -255,7 +245,8 @@ pub fn capture_live(
 
 #[cfg(any(feature = "live-trading", test))]
 fn collect_pages(
-    mut fetch: impl FnMut(Option<&str>) -> Result<Value, SubmitError>,
+    venue_order_id: &str,
+    mut fetch: impl FnMut(&[(&'static str, String)]) -> Result<Value, SubmitError>,
 ) -> Result<Vec<Value>, SubmitError> {
     let mut pages = Vec::new();
     let mut seen = BTreeSet::new();
@@ -263,8 +254,15 @@ fn collect_pages(
     let mut count = 0;
     let mut bytes = 0;
 
-    for _ in 0..MAX_PAGES {
-        let page = fetch(cursor.as_deref())?;
+    for page_number in 1..=MAX_PAGES {
+        // Use Coinbase's default page size. unique_fills checks the product
+        // and portfolio of every fill against the original claim.
+        let mut query = vec![("order_ids", venue_order_id.to_owned())];
+        if let Some(value) = cursor {
+            query.push(("cursor", value));
+        }
+        let page = fetch(&query)
+            .map_err(|error| failure(format!("{error} (order_ids page {page_number})")))?;
 
         bytes += serde_json::to_vec(&page).map_err(convert)?.len();
 
@@ -302,23 +300,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cursor_is_followed_and_cycles_are_rejected() {
-        let pages = collect_pages(|cursor| {
-            Ok(match cursor {
-                None => json!({"fills": [], "cursor": "next"}),
-                Some("next") => json!({"fills": [], "cursor": ""}),
-                _ => panic!("unexpected cursor"),
-            })
+    fn every_page_uses_only_the_venue_order_id_and_optional_cursor() {
+        let mut requests = Vec::new();
+        let pages = collect_pages("venue-1", |query| {
+            requests.push(query.to_vec());
+            let next = match requests.len() {
+                1 => "opaque+/=",
+                2 => "next",
+                _ => "",
+            };
+            Ok(json!({"fills": [], "cursor": next}))
         })
         .unwrap();
 
-        assert_eq!(pages.len(), 2);
+        let id = ("order_ids", "venue-1".to_owned());
+        assert_eq!(pages.len(), 3);
+        assert_eq!(requests[0], [id.clone()]);
+        assert_eq!(
+            requests[1],
+            [id.clone(), ("cursor", "opaque+/=".to_owned())]
+        );
+        assert_eq!(requests[2], [id, ("cursor", "next".to_owned())]);
+    }
 
-        assert!(collect_pages(|_| Ok(json!({"fills": [], "cursor": "cycle"}))).is_err());
+    #[test]
+    fn failed_page_stops_without_retry_or_partial_results() {
+        let mut calls = 0;
+        let error = collect_pages("venue-1", |_| {
+            calls += 1;
+            if calls == 1 {
+                Ok(json!({"fills": [], "cursor": "private-cursor"}))
+            } else {
+                Err(failure("HTTP 400"))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(calls, 2);
+        assert_eq!(error.to_string(), "HTTP 400 (order_ids page 2)");
+    }
+
+    #[test]
+    fn cursor_cycles_are_rejected() {
+        assert!(collect_pages("venue-1", |_| Ok(json!({"fills": [], "cursor": "cycle"}))).is_err());
     }
 
     #[test]
     fn proof_token_blocks_collection() {
-        assert!(collect_pages(|_| Ok(json!({"fills": [], "proof_token_required": true}))).is_err());
+        assert!(
+            collect_pages("venue-1", |_| Ok(
+                json!({"fills": [], "proof_token_required": true})
+            ))
+            .is_err()
+        );
     }
 }
