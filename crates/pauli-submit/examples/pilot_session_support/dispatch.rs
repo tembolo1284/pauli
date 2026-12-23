@@ -1,7 +1,7 @@
 use super::{Result, audit::Snapshot, capture, files, gate, pilot_prompt};
 use pauli_coinbase::submission::SubmissionOutcome;
 use pauli_submit::execution::ExecutionDisposition;
-use pauli_submit::live::execute_budgeted_live_once_reporting;
+use pauli_submit::live::execute_budgeted_live_once_guarded;
 use pauli_submit::plan::{PlanDraft, PlanMode};
 use pilot_prompt::clock::Clock;
 use std::io::{self, Write};
@@ -37,10 +37,22 @@ pub fn confirm(plan: &PlanDraft, before: &Snapshot, clock: &mut Clock) -> Result
 }
 
 pub fn send(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
-    let mut clock = Clock::begin()?;
     let decision = files::load(dir, "decision.json")?;
-    let (a, before) = gate::approved(dir, &decision, clock.start)?;
+    let (a, before) = gate::approved(dir, &decision, pauli_submit::now_millis()?)?;
     let expiry = a.plan().expires_at_ms();
+    let raw = &decision["approval"];
+    let start = raw["plan"]["created_at_ms"]
+        .as_u64()
+        .ok_or("missing draft time")?;
+    let saved = raw["approved_at_ms"]
+        .as_u64()
+        .ok_or("missing approval time")?;
+    let (mut clock, _) = Clock::restore(
+        serde_json::from_value(decision["clock"].clone())?,
+        start,
+        saved,
+        expiry,
+    )?;
     println!("LIVE ORDER. This can transmit one real Coinbase buy.");
     confirm(a.plan(), &before, &mut clock)?;
     if files::load(dir, "decision.json")? != decision {
@@ -52,13 +64,20 @@ pub fn send(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
     println!("Original approval: {}", original.display());
     io::stdout().flush()?;
     a.validate(clock.sample(expiry)?.0)?;
-    let receipt = execute_budgeted_live_once_reporting(a, ".env_dev", claims, locks, |path| {
-        let mut out = io::stdout().lock();
-        writeln!(out, "Original attempt claim: {}", path.display())?;
-        out.flush()?;
-        files::save(dir, "attempt.json", &serde_json::json!({"attempt": path}))
-            .map_err(|_| io::Error::other("cannot persist claim path"))
-    })?;
+    let receipt = execute_budgeted_live_once_guarded(
+        a,
+        ".env_dev",
+        claims,
+        locks,
+        || clock.sample(expiry).map(|_| ()).map_err(|e| e.to_string()),
+        |path| {
+            let mut out = io::stdout().lock();
+            writeln!(out, "Original attempt claim: {}", path.display())?;
+            out.flush()?;
+            files::save(dir, "attempt.json", &serde_json::json!({"attempt": path}))
+                .map_err(|_| io::Error::other("cannot persist claim path"))
+        },
+    )?;
     eprintln!("Disposition: {:?}", receipt.disposition);
     let saved = receipt.outcome_record.map_err(|e| {
         format!("outcome persistence failed: {e}. Preserve the response and inspect the claim")

@@ -36,6 +36,21 @@ pub mod pilot_session_support {
     use std::io::{self, IsTerminal};
     use std::path::Path;
 
+    fn session_timing(
+        r: &PilotReview,
+        clock: &mut Clock,
+        claims: &Path,
+        locks: &Path,
+    ) -> Result<serde_json::Value> {
+        let expiry = r.plan().expires_at_ms();
+        let initial = clock.sample(expiry)?.2;
+        let mut probe = measure(r, Path::new(".env_dev"), claims, locks)?;
+        // These are session samples bracketing the probe. Preserve measured durations.
+        probe["initial_window_ms"] = json!(initial);
+        probe["remaining_ms"] = json!(clock.sample(expiry)?.2);
+        Ok(probe)
+    }
+
     pub fn run(args: &[String]) -> Result<()> {
         let [op, name, extra @ ..] = args else {
             return Err("expected action and run name".into());
@@ -103,7 +118,9 @@ pub mod pilot_session_support {
             return split::prepare(&dir, record, &mut clock, expiry);
         }
         if let Some(label) = operator {
-            let now = clock.sample(expiry)?.0;
+            let stamp = clock.checkpoint(expiry)?;
+            let now = stamp.last.wall;
+            record["clock"] = serde_json::to_value(stamp)?;
             let approval = ApprovedPlan::approve_budgeted(plan, label, cap, &line, now)?;
             record["approval"] = serde_json::to_value(approval)?;
             gate::approved(&dir, &record, clock.sample(expiry)?.0)?;
@@ -112,14 +129,14 @@ pub mod pilot_session_support {
             println!("Local decision saved for {name}. {left} ms remain. No order sent.");
         } else {
             let second = dispatch::confirm(&plan, &before, &mut clock)?;
-            let timing = measure(&r, env, &claims, &locks)?;
+            let timing = session_timing(&r, &mut clock, &claims, &locks)?;
             pilot_prompt::recheck(&preview, &r, "25.00", start)?;
             if serde_json::to_value(gate::baseline(&dir, &r, start)?)? != record["baseline"] {
                 return Err("baseline changed".into());
             }
-            let (_, elapsed, left) = clock.sample(expiry)?;
+            let left = clock.sample(expiry)?.2;
             let summary = json!({
-                "total_ms":elapsed, "remaining_ms":left, "first_input_ms":input, "second_input_ms":second,
+                "total_ms":expiry - start - left, "remaining_ms":left, "first_input_ms":input, "second_input_ms":second,
                 "timing":timing, "live_authorization":false, "order_claim_created":false,
                 "submission_requests":0, "cancellation_requests":0
             });

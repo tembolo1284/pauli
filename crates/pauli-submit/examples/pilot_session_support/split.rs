@@ -1,5 +1,6 @@
 //! Two terminal invocations. Only the original OfflineOnly review can resume.
-use super::{Clock, PilotReview, Result, audit::Snapshot, dispatch, files, gate, measure};
+use super::pilot_prompt::clock::Stamp;
+use super::{Clock, PilotReview, Result, audit::Snapshot, dispatch, files, gate, session_timing};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -26,6 +27,7 @@ pub fn exclude_practice(dir: &Path) -> Result<()> {
 pub struct Handoff {
     mode: String,
     run: String,
+    clock: Stamp,
     start_ms: u64,
     ready_ms: u64,
     deadline_ms: u64,
@@ -64,12 +66,14 @@ impl Handoff {
         let r = PilotReview::load(path, "BTC-USD", "25.00", start)?;
         r.validate(now)?;
         let before = gate::baseline(dir, &r, start)?;
+        self.clock
+            .verify(start, self.ready_ms, r.plan().expires_at_ms())?;
         let used = self
             .setup_ms
             .checked_add(self.input_ms)
             .ok_or("invalid timings")?;
-        if self.deadline_ms > r.plan().expires_at_ms()
-            || used > r.plan().expires_at_ms() - start - (self.deadline_ms - self.ready_ms)
+        if self.deadline_ms != r.plan().expires_at_ms()
+            || used > self.clock.used
             || self.review_digest != r.plan().digest()
             || self.baseline != serde_json::to_value(&before)?
         {
@@ -82,10 +86,12 @@ impl Handoff {
 
 pub fn prepare(dir: &Path, mut record: Value, clock: &mut Clock, expiry: u64) -> Result<()> {
     exclude_practice(dir)?;
-    let (now, _, left) = clock.sample(expiry)?;
+    let stamp = clock.checkpoint(expiry)?;
+    let now = stamp.last.wall;
+    record["clock"] = serde_json::to_value(stamp)?;
     record["start_ms"] = json!(clock.start);
     record["ready_ms"] = json!(now);
-    record["deadline_ms"] = json!(now.checked_add(left).ok_or("deadline overflow")?);
+    record["deadline_ms"] = json!(expiry);
     let h: Handoff = serde_json::from_value(record.clone())?;
     h.check(dir, now)?;
     files::save(dir, HANDOFF, &record)?;
@@ -98,7 +104,13 @@ pub fn prepare(dir: &Path, mut record: Value, clock: &mut Clock, expiry: u64) ->
     Ok(())
 }
 
-pub fn resume(dir: &Path, now: u64) -> Result<(Handoff, PilotReview, Snapshot, Value)> {
+pub struct Resumed {
+    handoff: Handoff,
+    clock: Clock,
+    gap: u64,
+}
+
+pub fn resume(dir: &Path, now: u64) -> Result<(Resumed, PilotReview, Snapshot, Value)> {
     let body = files::load(dir, HANDOFF)?;
     let h: Handoff = serde_json::from_value(body.clone())?;
     if now >= h.deadline_ms {
@@ -109,21 +121,34 @@ pub fn resume(dir: &Path, now: u64) -> Result<(Handoff, PilotReview, Snapshot, V
         .into());
     }
     let (r, b) = h.check(dir, now)?;
-    let marker = json!({"handoff_sha256":files::hash(&body)?, "resumed_ms":now});
+    let (mut clock, gap) = Clock::restore(h.clock.clone(), h.start_ms, h.ready_ms, h.deadline_ms)?;
+    let resumed = clock.sample(h.deadline_ms)?.0;
+    let marker = json!({"handoff_sha256":files::hash(&body)?, "resumed_ms":resumed});
     files::save(dir, RESUME, &marker)?;
-    Ok((h, r, b, marker))
+    Ok((
+        Resumed {
+            handoff: h,
+            clock,
+            gap,
+        },
+        r,
+        b,
+        marker,
+    ))
 }
 
 pub fn finish(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
-    let mut clock = Clock::begin()?;
-    let (h, r, b, marker) = resume(dir, clock.start)?;
-    let gap = clock.start - h.ready_ms;
+    let (session, r, b, marker) = resume(dir, pauli_submit::now_millis()?)?;
+    let Resumed {
+        handoff: h,
+        mut clock,
+        gap,
+    } = session;
     let deadline = h.deadline_ms;
     let left = clock.sample(deadline)?.2;
     println!("PRACTICE ONLY. Handoff {gap} ms. Remaining {left} ms.");
     let second = dispatch::confirm(r.plan(), &b, &mut clock)?;
-    clock.sample(deadline)?;
-    let timing = measure(&r, Path::new(".env_dev"), claims, locks)?;
+    let timing = session_timing(&r, &mut clock, claims, locks)?;
     if files::load(dir, RESUME)? != marker
         || files::hash(&files::load(dir, HANDOFF)?)? != marker["handoff_sha256"]
     {
@@ -132,6 +157,7 @@ pub fn finish(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
     h.check(dir, clock.sample(deadline)?.0)?;
     let left = clock.sample(deadline)?.2;
     let result = json!({
+        "clock_version":2, "handoff_wall_ms":marker["resumed_ms"].as_u64().ok_or("missing time")? - h.ready_ms,
         "mode":"split-practice", "run":h.run, "review_digest":h.review_digest,
         "start_ms":h.start_ms, "deadline_ms":deadline, "setup_ms":h.setup_ms,
         "first_input_ms":h.input_ms, "handoff_ms":gap, "second_input_ms":second,
