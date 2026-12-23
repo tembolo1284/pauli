@@ -40,6 +40,23 @@ monotonic elapsed time. Read the top-level timing fields in milliseconds.
 Initial preview and wallet capture, real claim and send-marker writes,
 live submission and the response are outside these measurements.
 
+## Post-only price rejection
+
+PREVIEW_INVALID_LIMIT_PRICE_POST_ONLY stops the run. Preserve its files.
+Never remove post-only, change a reviewed price or reuse a consumed run.
+For a separate timing experiment, start with a wider initial offset.
+
+    python3 scripts/coinbase_pilot_session.py practice-start --offset-bps 15
+
+The session wrapper accepts 5 to 50 whole basis points on practice-start.
+The default is 5. The offset applies to the initial bid. The preview
+sizes a new order under the same cap. Use the printed finish command
+unchanged. A wider offset can still become marketable. A pass at 15
+does not validate the default at 5 or establish live readiness.
+
+Keep live execution on hold while backward wall-clock steps remain
+unresolved. A step between processes can distort the measured gap.
+
 ## Read-only integrated practice
 
 From the original checkout with existing claims, locks and private

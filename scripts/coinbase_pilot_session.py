@@ -16,8 +16,14 @@ def main(args):
     root = wallet.ROOT
     label = []
     run = None
+    offset = None
     if args in (["practice"], ["practice-start"]):
         pass
+    elif len(args) == 3 and args[:2] == ["practice-start", "--offset-bps"] and re.fullmatch(
+            r"[1-9][0-9]?", args[2]):
+        offset = int(args[2])
+        if not 5 <= offset <= 50:
+            raise ValueError("practice offset must be 5 to 50 whole basis points")
     elif len(args) == 2 and args[0] == "authorize-only" and re.fullmatch(
             r"[A-Za-z0-9._-]{1,64}", args[1]):
         label = args[1:]
@@ -34,7 +40,7 @@ def main(args):
             if os.path.lexists(run / name):
                 raise ValueError("occupied or mixed session. Preserve evidence and stop")
     else:
-        raise ValueError("expected practice, practice-start, practice-finish RUN_NAME, "
+        raise ValueError("expected practice, practice-start [--offset-bps N], practice-finish RUN_NAME, "
                          "authorize-only LABEL or send-once RUN_NAME")
 
     wallet.paths.credentials(root)
@@ -43,7 +49,7 @@ def main(args):
         wallet.paths.require_ignored(root, directory)
     if run is None:
         wallet.cargo("build", TARGET)
-        run = wallet.start()
+        run = wallet.start() if offset is None else wallet.start(practice_offset_bps=offset)
     wallet.paths.credentials(root)
     print(f"Session: {run.name}", flush=True)
     subprocess.run(

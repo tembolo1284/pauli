@@ -25,7 +25,12 @@ def invoke(*args):
     return json.loads(cargo("run", WALLET, "--", *args))
 
 
-def start():
+def start(*, practice_offset_bps=None):
+    extra = []
+    if practice_offset_bps is not None:
+        if type(practice_offset_bps) is not int or not 5 <= practice_offset_bps <= 50:
+            raise ValueError("practice offset must be 5 to 50 whole basis points")
+        extra = ["--offset-bps", str(practice_offset_bps)]
     paths.credentials(ROOT)
     for sub in ("claims", "locks"):
         paths.require_ignored(ROOT, paths.directory(ROOT / "artifacts/coinbase-live" / sub))
@@ -34,8 +39,10 @@ def start():
     run = dirs.new_run(ROOT)
     print(f"Wallet run: {run}", flush=True)
     preview = run / "preview.json"
+    if extra:
+        print(f"Practice only. Initial offset {practice_offset_bps} bps below bid.", flush=True)
     cargo("run", MARKET, "--", paths.credentials(ROOT), "BTC-USD",
-          "--budget-usd", "25.00", preview)
+          "--budget-usd", "25.00", preview, *extra)
     paths.credentials(ROOT)
     before = invoke("before", paths.regular(preview))
     store.save(run / "before.json", before)
