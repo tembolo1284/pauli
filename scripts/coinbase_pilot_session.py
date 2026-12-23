@@ -8,6 +8,7 @@ import coinbase_pilot_wallet as wallet
 
 TARGET = ["-p", "pauli-submit", "--features", "live-trading",
           "--example", "pilot_session"]
+RUN_NAME = re.compile(r"run-[A-Za-z0-9_-]+")
 
 
 def main(args):
@@ -27,8 +28,8 @@ def main(args):
     elif len(args) == 2 and args[0] == "authorize-only" and re.fullmatch(
             r"[A-Za-z0-9._-]{1,64}", args[1]):
         label = args[1:]
-    elif len(args) == 2 and args[0] in ("practice-finish", "send-once") and re.fullmatch(
-            r"run-[A-Za-z0-9_-]+", args[1]):
+    elif (len(args) == 2 and args[0] in ("practice-finish", "send-once")
+          and RUN_NAME.fullmatch(args[1])):
         parent = wallet.dirs.location(root)
         run, _ = wallet.dirs.existing(root, parent / args[1], False)
         practice = args[0] == "practice-finish"
@@ -50,6 +51,8 @@ def main(args):
     if run is None:
         wallet.cargo("build", TARGET)
         run = wallet.start() if offset is None else wallet.start(practice_offset_bps=offset)
+    if not RUN_NAME.fullmatch(run.name):
+        raise ValueError("invalid session name")
     wallet.paths.credentials(root)
     print(f"Session: {run.name}", flush=True)
     subprocess.run(
@@ -57,6 +60,12 @@ def main(args):
          args[0], run.name, *label],
         cwd=root, check=True,
     )
+
+    # Only display the command after Rust has saved the decision and exited successfully.
+    if args[0] == "authorize-only":
+        print("A second confirmation can place a real BTC-USD buy.")
+        print("The original deadline still applies. Never repeat a send.")
+        print(f"python3 scripts/coinbase_pilot_session.py send-once {run.name}", flush=True)
 
 
 if __name__ == "__main__":
