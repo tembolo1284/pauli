@@ -1,3 +1,6 @@
+#[path = "diagnostic.rs"]
+pub mod diagnostic;
+
 use super::{Result, audit::Snapshot, capture, files, gate, pilot_prompt};
 use pauli_coinbase::submission::SubmissionOutcome;
 use pauli_submit::execution::ExecutionDisposition;
@@ -64,6 +67,8 @@ pub fn send(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
     println!("Original approval: {}", original.display());
     io::stdout().flush()?;
     a.validate(clock.sample(expiry)?.0)?;
+    let digest = a.plan().digest().to_owned();
+    let client = a.plan().client_order_id().to_owned();
     let receipt = execute_budgeted_live_once_guarded(
         a,
         ".env_dev",
@@ -78,10 +83,19 @@ pub fn send(dir: &Path, claims: &Path, locks: &Path) -> Result<()> {
                 .map_err(|_| io::Error::other("cannot persist claim path"))
         },
     )?;
+    if let Err(error) = &receipt.outcome_record {
+        let backup = diagnostic::save(dir, &digest, &client, &receipt.disposition, error);
+        eprintln!("Disposition: {:?}", receipt.disposition);
+        match backup {
+            Ok(()) => eprintln!("Review the original run's response-review.json"),
+            Err(e) => eprintln!("Diagnostic persistence failed: {e}"),
+        }
+        return Err(format!(
+            "outcome persistence failed: {error}. Preserve the response and inspect the claim. Never resend"
+        ).into());
+    }
     eprintln!("Disposition: {:?}", receipt.disposition);
-    let saved = receipt.outcome_record.map_err(|e| {
-        format!("outcome persistence failed: {e}. Preserve the response and inspect the claim")
-    })?;
+    let saved = receipt.outcome_record?;
     println!("Outcome: {}", saved.display());
     match receipt.disposition {
         ExecutionDisposition::Attempted(SubmissionOutcome::Accepted(order)) => {

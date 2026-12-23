@@ -114,6 +114,19 @@ where
         }
     };
 
+    // A regressed time cannot safely timestamp a no-send record either.
+    if before_send < now {
+        let error = failure(format!(
+            "clock reversed after send marker ({now} -> {before_send}). Preserve the claim"
+        ));
+        return ExecutionReceipt {
+            disposition: ExecutionDisposition::NotSentThisRun {
+                reason: error.to_string(),
+            },
+            outcome_record: Err(error),
+        };
+    }
+
     if let Err(error) = permit.approved_plan().validate(before_send) {
         return not_sent(permit, &error.to_string(), before_send);
     }
@@ -129,7 +142,12 @@ where
     };
 
     let outcome_record = match clock.now_ms() {
-        Ok(now) => permit.record_outcome(outcome.clone(), now),
+        // Keep the classification even when the clock cannot timestamp it.
+        // Leave the marker readable for recovery by original client ID.
+        Ok(end) if end < before_send => Err(failure(format!(
+            "clock reversed after submission ({before_send} -> {end}). Preserve response and resolve identity"
+        ))),
+        Ok(end) => permit.record_outcome(outcome.clone(), end),
         Err(error) => Err(failure(format!(
             "response retained but outcome timestamp failed: {error}"
         ))),
