@@ -105,7 +105,7 @@ pub fn rehearse(
             ));
         }
 
-        history.ensure_no_open_orders()
+        history.check_new_order_history(plan.client_order_id())
     };
 
     scan()?;
