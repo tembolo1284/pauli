@@ -56,7 +56,7 @@ See [Architecture](docs/architecture.md) for the complete design.
 
 ## Workspace
 
-The workspace contains six library crates. There is no long-running
+The workspace contains seven library crates. There is no long-running
 service binary yet. Every workflow is driven through examples.
 
 | Crate | Responsibility |
@@ -67,6 +67,16 @@ service binary yet. Every workflow is driven through examples.
 | `pauli-recovery` | Immutable reconciliation checkpoints |
 | `pauli-intent` | Intent, exact decimals, preflight, and previews |
 | `pauli-submit` | Approval, submission, monitoring, cancellation, and completion |
+| `pauli-planck` | Planck paper execution, registry and replay |
+
+## BTC-USD IOC preview
+
+The example plans a marketable limit buy with a $25 modeled cap.
+The fixture runs offline. Only the separate View-only mode contacts
+Coinbase. Neither mode can submit or cancel.
+
+    cargo test --offline --locked -p pauli-intent --example ioc_preview
+    cargo run --offline --locked -p pauli-intent --example ioc_preview -- --offline
 
 ## Quick Start
 
@@ -104,12 +114,12 @@ The authenticated order adapters compile only with the
 `live-trading` feature of `pauli-submit`.
 
 Enabling the feature does not authorize or transmit anything.
-A real order additionally requires a fresh passing preview, an
-operator-typed confirmation, and an explicit command-line flag.
+A real order additionally requires a fresh passing preview, explicit
+operator authorization and a separate submission decision.
 
-The live submission, cancellation, and terminal reconciliation
-paths have not yet been exercised through a complete real-order
-lifecycle.
+Two supervised Coinbase BTC-USD post-only GTC buys settled.
+Both passed terminal verification and independent wallet replay.
+Live cancellation remains untested by these pilots.
 
 See [Operations](docs/operations.md) before using real credentials.
 
@@ -129,7 +139,7 @@ See [Operations](docs/operations.md) before using real credentials.
 | Faraday | Infrastructure, deployment, and integration testing |
 
 This table describes the intended integrated ecosystem.
-Pauli does not yet exchange messages with any of these projects.
+Planck paper execution is implemented. Cross-project acceptance is gated.
 
 ## Documentation
 
@@ -149,8 +159,7 @@ Pauli supports a supervised, single-order spot workflow.
 The offline path is exercised end to end by the test suite and
 the offline demo.
 
-The next phase introduces recovery-aware portfolio admission,
-authenticated riskrt approval, and a continuously running
-execution service.
+Part 6 starts when Revision 0.5 Gate 2 opens. The first target is
+the local paper workflow with deterministic recovery.
 
 See the [Roadmap](docs/roadmap.md) for implementation priorities.

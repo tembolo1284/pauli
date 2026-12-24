@@ -35,6 +35,8 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PAGES: usize = 100;
 const MAX_ACCOUNTS: usize = 25_000;
 
+pub mod ioc;
+
 pub struct ReadOnlyClient {
     http: Client,
     key_name: String,
@@ -289,12 +291,20 @@ impl ReadOnlyClient {
     /// Local balance checks can independently reject the proposed order.
     /// Preview is useful for observing venue validation in that case.
     pub fn preview_order(&self, request: &PreviewRequest) -> Result<OrderPreview, CoinbaseError> {
+        self.post_preview(&request.retail_portfolio_id, request)
+    }
+
+    fn post_preview<T: DeserializeOwned>(
+        &self,
+        portfolio: &str,
+        request: &impl Serialize,
+    ) -> Result<T, CoinbaseError> {
         let permissions: crate::snapshots::PortfolioPermissions =
             self.get(PERMISSIONS_PATH, &[])?;
 
         permissions.validate_read_only()?;
 
-        if permissions.portfolio_uuid != request.retail_portfolio_id {
+        if permissions.portfolio_uuid != portfolio {
             return Err(failure("preview portfolio differs from API key scope"));
         }
 

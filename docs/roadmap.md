@@ -113,26 +113,26 @@ evidence before externally terminating the client process.
 Planck-specific disconnect cancellation guarantees must not
 be assumed to apply to Coinbase.
 
-## 4. Immediate Milestone: First Coinbase Pilot
+## 4. Coinbase supervised pilots
 
-This remains the highest development priority.
+| Date | Host | BTC-USD result |
+| --- | --- | --- |
+| 2026-12-23 | ASUS WSL | One settled fill, replayed again on System76 |
+| 2026-12-24 | System76 Pop!_OS | One settled fill and fresh-process replay |
+
+Each independently authorized post-only GTC buy stayed within its
+$25 modeled cap including fees. Both terminal checkpoints and completion
+records verified. Separate wallet replays matched BTC and USD exactly
+with no remaining holds. Neither pilot exercised a live cancellation.
 
 ### 4.1 Scope
 
-- One spot order.
-- BTC-USD or ETH-USD.
-- Post-only limit buy.
-- Good-till-cancelled behavior.
-- Exact quantity and price.
-- Explicit operator authorization.
-- Modeled total cash budget of at most 25 USD.
-- No automatic replacement, repricing or resubmission.
-
-The selected product and modeled cash budget are
-operator inputs.
-
-The pilot is an execution-system validation exercise,
-not a strategy recommendation.
+The supervised session starts 5 bps below the bid. Each new order
+requires fresh evidence and separate operator decisions. Never reprice,
+replace or retry automatically. Keep one active
+execution host per portfolio. System76 holds the latest history.
+Follow [Operations](operations.md) and [Post-trade](pilot-posttrade.md)
+for the current procedure. The following component notes are historical.
 
 ### 4.2 Read-Only Preparation
 
@@ -309,9 +309,7 @@ another submission.
 An expired approval requires fresh preparation,
 not an extension of the stored timestamps.
 
-The first real submission remains pending
-successful readiness checks and explicit
-operator action.
+Preserve the original claim and resolve any ambiguity before further execution.
 
 ### 4.9 Post-Submission Processing
 
@@ -412,15 +410,28 @@ with real submission arguments.
 
 ## 8. Development Priorities
 
-### Priority 1: Complete the Coinbase Pilot
+### Priority 1: Part 5A closeout and Revision 0.5
 
-- Validate budget-bound approval and durable claim tests.
-- Complete authenticated read-only rehearsal.
-- Verify trading-key permissions and scope.
-- Prepare a fresh exact-payload approval.
-- Perform a separately authorized single-order submission.
-- Monitor and reconcile the resulting execution.
-- Verify terminal completion and restart recovery.
+The BTC-USD IOC diagnostic uses the lower of the operator ceiling
+and ask plus 2 bps rounded down to ticks. The $25 model includes a
+100 bp fee buffer. It never creates an order, approval or reservation.
+
+    cargo test --offline --locked -p pauli-intent --example ioc_preview
+    cargo run --offline --locked -p pauli-intent --example ioc_preview -- --offline
+
+Faraday maintains the canonical integration design. Its gate sequence
+takes precedence over the backlog below.
+
+- Gate 1 is active. Dirac and riskrt verify unchanged v2 DAY files
+  for sequences 2 and 7 and reject bad inputs before reservation.
+- Part 6 starts at Gate 2. Run the Faraday paper workflow with real
+  registry bindings and history-scoped evidence. Client restart and
+  redelivery must reproduce receipts without duplicate sends or postings.
+  Release or expire the funded sequence 7 reservation without sending.
+- Gate 3 proves venue continuity. Block unverified epoch changes.
+  Resume Coinbase export replay, the IOC risk contract and ETH after Gate 3.
+- Gate 4 covers AWS, feed recovery, logging and S3 restore.
+- Gate 5 covers remote Ferrumdesk and supervised integration.
 
 ### Priority 2: Production Execution Lifecycle
 
@@ -487,7 +498,7 @@ Execution belongs to Pauli.
 
 ## 9. Known Limitations
 
-- The first real Coinbase submission remains unexercised.
+- Live IOC submission and live cancellation recovery remain unverified.
 - Read-only observations are sequential, not atomic.
 - Read-only checks do not reserve funds.
 - Fee estimates do not guarantee realized commissions.
