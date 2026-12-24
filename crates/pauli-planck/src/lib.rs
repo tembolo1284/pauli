@@ -18,6 +18,7 @@ pub mod cancel_claims;
 pub mod cancel_inspection;
 pub mod cancel_plan;
 pub mod client_ids;
+pub mod continuation;
 pub mod framing;
 pub mod order_entry;
 pub mod order_state;
