@@ -1,5 +1,7 @@
 # Pauli
 
+Cross-project development priorities are governed by `faraday/docs/integration_design.md`.
+
 A Rust execution gateway for durable order submission, lifecycle
 management, execution reconciliation, and restart recovery.
 
@@ -153,6 +155,12 @@ Planck paper execution is implemented. Cross-project acceptance is gated.
 | [Roadmap](docs/roadmap.md) | Status, limitations, and next milestones |
 
 ## Development Status
+
+Part 5A is complete. The BTC-USD marketable IOC planning and View-only preview were validated on System76. IOC submission remains unauthorized and unimplemented.
+
+Part 5B covers housekeeping and offline build stabilization. ASUS is the development host; System76 retains authoritative live execution history.
+
+Run `bash scripts/check_offline.sh` for the consolidated offline regression suite.
 
 Pauli supports a supervised, single-order spot workflow.
 

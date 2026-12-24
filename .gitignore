@@ -1,21 +1,34 @@
 # Rust build output
-/target/
+target/
 
 # Local credentials and configuration
 _env
-.env_dev
 .env
 .env.*
+.env_*
 !.env.example
+
 /config/local.toml
 /secrets/
-target/
+
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Runtime data
 /artifacts/
 /data/
 /logs/
+/state/
+
 *.log
+
+# Python build and interpreter artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
 
 # Editor and operating system files
 .idea/
@@ -23,3 +36,4 @@ target/
 .DS_Store
 *~
 *.swp
+*.swo

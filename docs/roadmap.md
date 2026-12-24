@@ -1,5 +1,7 @@
 # Pauli Roadmap
 
+Canonical cross-project priorities: `faraday/docs/integration_design.md`.
+
 ## 1. Mission
 
 Pauli is the durable execution gateway for the trading
@@ -410,7 +412,9 @@ with real submission arguments.
 
 ## 8. Development Priorities
 
-### Priority 1: Part 5A closeout and Revision 0.5
+### Priority 1: Part 5B housekeeping and Revision 0.5
+
+Part 5A is complete, including the authenticated View-only IOC preview on System76. Further Coinbase execution development remains parked until after Gate 3.
 
 The BTC-USD IOC diagnostic uses the lower of the operator ceiling
 and ask plus 2 bps rounded down to ticks. The $25 model includes a
