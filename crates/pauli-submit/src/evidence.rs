@@ -315,7 +315,7 @@ mod tests {
 
         let id = ("order_ids", "venue-1".to_owned());
         assert_eq!(pages.len(), 3);
-        assert_eq!(requests[0], [id.clone()]);
+        assert_eq!(requests[0].as_slice(), std::slice::from_ref(&id));
         assert_eq!(
             requests[1],
             [id.clone(), ("cursor", "opaque+/=".to_owned())]

@@ -69,6 +69,16 @@ impl ExactDecimal {
         self.coefficient == 0
     }
 
+    pub fn checked_add(self, other: Self) -> Result<Self, IntentError> {
+        let scale = self.scale.max(other.scale);
+        let left = align(self.coefficient, scale - self.scale)?;
+        let right = align(other.coefficient, scale - other.scale)?;
+        let sum = left
+            .checked_add(right)
+            .ok_or_else(|| failure("decimal addition overflow"))?;
+        Self::new(sum, scale)
+    }
+
     pub fn checked_mul(self, other: Self) -> Result<Self, IntentError> {
         let coefficient = self
             .coefficient
