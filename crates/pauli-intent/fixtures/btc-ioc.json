@@ -1,0 +1,28 @@
+{
+  "product": {
+    "product_id": "BTC-USD",
+    "product_type": "SPOT",
+    "base_currency_id": "BTC",
+    "quote_currency_id": "USD",
+    "base_increment": "0.00000001",
+    "price_increment": "0.01",
+    "base_min_size": "0.00000001",
+    "quote_min_size": "1",
+    "status": "online",
+    "trading_disabled": false,
+    "is_disabled": false,
+    "cancel_only": false,
+    "limit_only": false,
+    "post_only": false
+  },
+  "book": {
+    "product_id": "BTC-USD",
+    "bid_price": "46917.99",
+    "ask_price": "46918.00",
+    "bid_size": "0.001",
+    "ask_size": "0.00010000",
+    "requested_at_ms": 1000,
+    "venue_time_ms": 1050,
+    "received_at_ms": 1100
+  }
+}
