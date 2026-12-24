@@ -8,9 +8,10 @@ publish.workspace = true
 
 [dependencies]
 pauli-core = { path = "../pauli-core" }
+
 pauli-submit = { path = "../pauli-submit", default-features = false }
 
-planck-wire = { path = "../../../../cpp-workspace/planck/rust/planck-wire", version = "0.4.0" }
+planck-wire = { path = "../../../planck/rust/planck-wire", version = "0.4.0" }
 
 fs2 = "0.4"
 serde = { version = "1", features = ["derive"] }
