@@ -28,19 +28,43 @@ Rehearsal does not reserve funds or authorize execution.
 
 ## Separate operator decisions
 
-Only an operator intending to authorize the exact order should invoke
-coinbase_pilot_prepare.sh with arguments --authorize-only, BTC-USD, 25.00
-and an operator label, in that order. It obtains a new preview and runs
-pilot_authorize interactively. Review the portfolio, client ID, post-only
-GTC buy, price, base size, costs, digest and expiry before confirming.
-Keep the printed approval path. Preparation stops without sending.
+Follow the [integrated pilot session](pilot-posttrade.md) for the
+BTC-USD post-only GTC buy. The modeled $25 cap includes the fee
+reserve. Price selection starts 5 bps below the best bid.
+Complete timing and split practice on the active host. Review a fresh
+plan, then confirm authorization and submission separately on that
+same host and boot. Never reuse a decision or retry a send.
 
-Only after a separate decision to submit, the live-trading example
-pilot_submit takes --send-budgeted-approved-plan followed by .env_dev,
-the exact approval file, the original claims directory and the original
-locks directory. It can send a real order immediately without another
-prompt. Do not chain it to preparation. The legacy operator_plan and
-submit_approved examples are outside this budget-bound workflow.
+## Changing the execution host
+
+On 2026-12-24 the System76 replayed the settled BTC-USD fill from
+ASUS WSL. The execution audit verified completion. The separate
+wallet replay matched BTC and USD exactly. The current keys passed
+the same-portfolio check. This verified historical recovery only.
+
+Use one active execution host per portfolio. Other laptops can run
+offline tests or open a remote terminal on the active host.
+Copied lock files cannot coordinate separate machines.
+
+1. Stop all submitters. Resolve unknown outcomes and working orders
+   on the current host before a planned move. Preserve every claim.
+2. Transfer a fresh, checksummed snapshot of the complete
+   `coinbase-live`, `coinbase-pilot-wallet` and
+   `coinbase-pilot-posttrade` trees under `artifacts/`.
+   Provision credentials separately. Never commit either to Git.
+3. On a returning host, preserve its previous state separately.
+   Compare histories before switching. Stop on missing or conflicting
+   claims. Never merge directories or select a snapshot by timestamp.
+4. Verify the transfer, replay completion and wallet evidence for
+   each completed pilot, and check current portfolio identity, exchange
+   history, balances and holds. Repeat host checks and rehearsal.
+   Leave the former host inactive until another verified handoff.
+
+The supervised session requires Linux boot ID and uptime. A Mac can
+operate it remotely. The planned Faraday deployment uses one private
+EC2 executor, encrypted EBS for active state and versioned S3 backups.
+Prove recovery on a replacement host with the prior writer disabled.
+Keep the paper deployment separate from live credentials.
 
 ## After invoking submission
 
