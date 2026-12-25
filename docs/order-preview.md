@@ -467,3 +467,40 @@ offline integration.
 Do not interpret synthetic handoff success as
 authenticated live riskrt integration or
 authorization to submit an order.
+
+## Part 7B: configurable offline passive buy planning
+
+The fixture-only planner allows a modeled USD cap from positive cents
+through $1000 (subject to the $1 and venue notional minimums), a
+0–50 basis point offset from the observed bid, and an explicit
+tick-aligned USD price ceiling. For example:
+
+```bash
+cargo run --offline --locked -p pauli-intent \
+    --example passive_policy -- --offline \
+    --budget-usd 100.00 --offset-bps 12 --ceiling-usd 47000
+```
+
+The book is the compiled-in historical fictional fixture; it is not
+current venue data. The observation clock is fixed for deterministic
+replay. Zero joins the bid in this offline example only. Positive offsets
+round away from the bid with the existing minimum of ten ticks. A
+selected price above the ceiling is refused, not silently repriced.
+
+Whole-lot sizing uses the existing cent-rounded notional and 100 bp
+modeled fee-buffer arithmetic. The reported modeled reserve is not
+a reservation or a fee guarantee. All authority flags are false;
+the report has no client order identity, portfolio binding, approval,
+or venue submission payload. The new OfflineBudget type is not
+accepted by the supervised pilot, whose $25 maximum, default 5 bp
+offset and existing positive offset range are unchanged.
+
+Validate the fixture demo and refusals with:
+
+```bash
+bash scripts/passive_policy_demo.sh
+```
+
+Actual larger supervised budgets require an explicit riskrt-bound
+policy, immutable approval binding and matching post-trade/recovery
+evidence. Live IOC submission, sells, ETH and SOL are not enabled here.

@@ -98,6 +98,10 @@ cargo clippy \
     --features live-trading \
     -- -D warnings
 
+printf '\n=== Configurable passive policy regression ===\n'
+
+bash scripts/passive_policy_demo.sh
+
 printf '\n=== IOC preview regression ===\n'
 
 cargo test \

@@ -38,10 +38,9 @@ use pauli_intent::preflight::{PreflightDecision, evaluate_preflight};
 
 use pauli_intent::preparation::{ExecutionLimits, prepare_order};
 
-const DEFAULT_OFFSET_BPS: u32 = 5;
-const MAX_OFFSET_BPS: u32 = 50;
-
-const MIN_OFFSET_TICKS: u64 = 10;
+#[cfg(test)]
+use pauli_intent::market::passive::MIN_OFFSET_TICKS;
+use pauli_intent::market::passive::{DEFAULT_OFFSET_BPS, MAX_OFFSET_BPS, passive_offset_ticks};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -413,38 +412,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
-}
-
-/// Compute ceil(bid_ticks * offset_bps / 10_000).
-///
-/// Integer arithmetic prevents floating-point rounding
-/// from selecting a price closer to the market than
-/// the requested offset.
-///
-/// At least MIN_OFFSET_TICKS are retained for instruments
-/// where the requested basis-point distance is very small.
-fn passive_offset_ticks(bid_ticks: u64, offset_bps: u32) -> Result<u64, &'static str> {
-    if bid_ticks == 0 {
-        return Err("bid must be positive");
-    }
-
-    if !(1..=MAX_OFFSET_BPS).contains(&offset_bps) {
-        return Err("offset must be between 1 and 50 basis points");
-    }
-
-    let numerator = u128::from(bid_ticks) * u128::from(offset_bps);
-
-    let rounded = numerator.div_ceil(10_000);
-
-    let ticks = u64::try_from(rounded)
-        .map_err(|_| "passive offset exceeds tick range")?
-        .max(MIN_OFFSET_TICKS);
-
-    if ticks >= bid_ticks {
-        return Err("passive offset would produce a nonpositive price");
-    }
-
-    Ok(ticks)
 }
 
 #[derive(Clone, Copy)]

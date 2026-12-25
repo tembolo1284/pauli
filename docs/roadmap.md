@@ -514,6 +514,18 @@ Strategy selection belongs to Dirac.
 
 Execution belongs to Pauli.
 
+### Configurable supervised execution — Part 7B
+
+- Fixture-only passive BTC-USD buy planning with explicit budget,
+  bid-relative offset and hard price ceiling.
+- Shared exact cent/lot sizing and positive-offset mathematics.
+- Distinct planning-only budget type that cannot widen the pilot cap.
+- Next: bind the selected policy to riskrt approval, exact reservation,
+  final market revalidation and durable post-trade/recovery evidence.
+- Retain the existing live pilot limits until independently authorized.
+- Marketable IOC submission and sell-side inventory controls remain
+  subsequent milestones.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
