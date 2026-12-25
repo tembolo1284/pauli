@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod identity;
 pub mod intent;
 pub mod market;
+pub mod passive_preview;
 pub mod preflight;
 pub mod preparation;
 pub mod preview_intent;

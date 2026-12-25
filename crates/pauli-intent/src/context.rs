@@ -4,9 +4,9 @@
 //! A future collector must obtain them from the intended destination,
 //! preserve portfolio scope and record observation timestamps.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductRules {
     pub product_id: String,
@@ -31,7 +31,7 @@ pub struct ProductRules {
     pub auction_mode: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortfolioBinding {
     pub portfolio_id: String,
@@ -40,7 +40,7 @@ pub struct PortfolioBinding {
     pub can_transfer: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BalanceEvidence {
     pub portfolio_id: String,
@@ -49,7 +49,7 @@ pub struct BalanceEvidence {
     pub held: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreflightContext {
     pub product_observed_at: u64,

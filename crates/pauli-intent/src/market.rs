@@ -123,7 +123,7 @@ fn checked_book(
     Ok((bid, ask))
 }
 
-fn exact_price_ticks(value: &str, spec: &InstrumentSpec) -> Result<u64, IntentError> {
+pub(crate) fn exact_price_ticks(value: &str, spec: &InstrumentSpec) -> Result<u64, IntentError> {
     let value = parse_increment(value).map_err(|_| failure("invalid book price"))?;
 
     let increment = spec.price_increment();

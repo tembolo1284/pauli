@@ -38,7 +38,7 @@ pub fn passive_offset_ticks(bid_ticks: u64, offset_bps: u32) -> Result<u64, Inte
     Ok(ticks)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PassiveSnapshot {
     pub product: PublicProduct,

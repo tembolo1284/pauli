@@ -162,7 +162,7 @@ impl PreviewRequest {
 ///
 /// Errors and warnings are required. Their absence must not silently
 /// become an empty list.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OrderPreview {
     pub errs: Vec<String>,
     pub warning: Vec<String>,
@@ -185,7 +185,62 @@ impl OrderPreview {
     }
 }
 
+/// A distinct BTC-USD post-only buy preview request. There is no client
+/// order ID, submission conversion, or deserialization entry point.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct PassivePreviewRequest(PreviewRequest);
+
+impl PassivePreviewRequest {
+    pub fn new(
+        spec: &pauli_core::instrument::InstrumentSpec,
+        quantity: pauli_core::Quantity,
+        price: pauli_core::PriceTicks,
+        portfolio: &str,
+    ) -> Result<Self, CoinbaseError> {
+        if spec.id().as_str() != "CRYPTO:SPOT:BTC:USD"
+            || spec.destination_symbol() != "BTC-USD"
+            || quantity.lots() < spec.minimum_quantity().lots()
+            || !valid_portfolio_id(portfolio)
+        {
+            return Err(failure("expected scoped BTC-USD passive buy preview"));
+        }
+        Ok(Self(PreviewRequest {
+            product_id: "BTC-USD".to_owned(),
+            side: "BUY".to_owned(),
+            retail_portfolio_id: portfolio.to_owned(),
+            order_configuration: PreviewConfiguration {
+                limit_limit_gtc: PreviewLimit {
+                    base_size: spec.format_quantity(quantity),
+                    limit_price: spec.format_price(price),
+                    post_only: true,
+                },
+            },
+        }))
+    }
+}
+
+/// Preserve decimals from JSON strings or numbers without floating point.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PassivePreviewResponse {
+    #[serde(flatten)]
+    pub preview: OrderPreview,
+
+    #[serde(default, deserialize_with = "ioc::decimal_text")]
+    pub base_size: Option<String>,
+
+    #[serde(default, deserialize_with = "ioc::decimal_text")]
+    pub est_average_filled_price: Option<String>,
+}
+
 impl ReadOnlyClient {
+    pub fn preview_passive_buy(
+        &self,
+        request: &PassivePreviewRequest,
+    ) -> Result<PassivePreviewResponse, CoinbaseError> {
+        self.post_preview(&request.0.retail_portfolio_id, request)
+    }
+
     pub fn from_env_file(path: impl AsRef<Path>) -> Result<Self, CoinbaseError> {
         let entries =
             dotenvy::from_path_iter(path).map_err(|_| failure("cannot open credential file"))?;

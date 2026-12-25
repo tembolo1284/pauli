@@ -94,7 +94,9 @@ pub struct IocResponse {
 }
 
 // Preserve the original decimal digits for both JSON numbers and strings.
-fn decimal_text<'de, T: serde::Deserializer<'de>>(d: T) -> Result<Option<String>, T::Error> {
+pub(super) fn decimal_text<'de, T: serde::Deserializer<'de>>(
+    d: T,
+) -> Result<Option<String>, T::Error> {
     let Some(raw) = Option::<Box<serde_json::value::RawValue>>::deserialize(d)? else {
         return Ok(None);
     };

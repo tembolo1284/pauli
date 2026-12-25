@@ -21,7 +21,7 @@ use std::time::Duration;
 use pauli_core::instrument::{DecimalIncrement, InstrumentSpec};
 use pauli_core::{InstrumentId, Quantity};
 use reqwest::blocking::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const PUBLIC_PRODUCTS_URL: &str = "https://api.coinbase.com/api/v3/brokerage/market/products";
 
@@ -48,7 +48,7 @@ fn invalid(error: impl fmt::Display) -> CoinbaseError {
     CoinbaseError::new(error.to_string())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicProduct {
     pub product_id: String,
     pub product_type: String,

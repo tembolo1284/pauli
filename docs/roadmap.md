@@ -530,6 +530,34 @@ Execution belongs to Pauli.
 - Marketable IOC submission and sell-side inventory controls remain
   subsequent milestones.
 
+#### Part 7B batch 3 — parameterized preview diagnostic
+
+- The separate `passive_preview` example uses a BTC-USD post-only GTC
+  View-only request with no client order ID and no simulated risk approval.
+- Explicit budget ($0.01–$1000, subject to minima), 0–50 bp bid-relative
+  offset, hard ceiling and independently supplied expected portfolio.
+- Modeled cash, product rules and scope checked before and after preview.
+  Final market evidence never reprices the immutable request.
+- Conservative response contract: exact returned base size, clean preview
+  ID, nonnegative commission at or below 100 bp of limit notional, and exact
+  reported total equal to limit notional plus commission. Venue estimates
+  that do not meet this contract refuse; a real response must be validated
+  before treating the diagnostic as accepted.
+- Separate content-addressed diagnostic with both observed markets and
+  account contexts, timestamps, preview response and original request.
+  Offline replay recomputes checks and detects changed derived fields.
+  Digest is not an authenticated signature, and the output is not legacy
+  submission evidence or a risk approval.
+- Offline fixture: `cargo run --offline --locked -p pauli-intent --example
+  passive_preview -- --offline 100 12 47000 /tmp/new-preview.json`.
+  Replay: same example with `--verify /tmp/new-preview.json`.
+- Optional authenticated observation: same example with
+  `--view-only EXPECTED_PORTFOLIO BUDGET OFFSET_BPS CEILING NEW_PATH`, using
+  the existing .env_dev View-only key. Keep evidence private. No authenticated
+  example is invoked by offline validation. No live pilot limits changed.
+- Next: independently reviewed authenticated risk authorization contract,
+  marketable IOC and inventory reservation controls.
+
 #### Part 7B batch 2 — offline policy binding
 
 The isolated `integrations/riskrt` workspace accepts the original typed
