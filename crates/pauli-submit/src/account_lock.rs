@@ -13,7 +13,7 @@ use crate::{SubmitError, failure, hash_value};
 
 #[derive(Debug)]
 pub struct PortfolioLease {
-    _file: File,
+    file: File,
     portfolio_id: String,
 }
 
@@ -63,8 +63,74 @@ impl PortfolioLease {
             .map_err(|error| failure(format!("cannot synchronize lock directory: {error}")))?;
 
         Ok(Self {
-            _file: file,
+            file,
             portfolio_id: portfolio_id.to_owned(),
         })
+    }
+}
+
+impl Drop for PortfolioLease {
+    fn drop(&mut self) {
+        // A concurrent fork can briefly retain a duplicate descriptor.
+        // Explicitly release our lock rather than waiting for every
+        // reference to the open file description to close.
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+            loop {
+                let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir()
+                    .join(format!("pauli-lease-drop-{}-{n}", std::process::id()));
+
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("cannot create test directory: {error}"),
+                }
+            }
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn lease_drop_releases_lock_even_with_duplicate_descriptor() {
+        let scratch = Scratch::new();
+        let lease = PortfolioLease::acquire(&scratch.0, "portfolio-1").unwrap();
+
+        // Unix File::try_clone shares the same open file description.
+        // It models a descriptor temporarily inherited during fork.
+        let duplicate = lease.file.try_clone().unwrap();
+        assert!(PortfolioLease::acquire(&scratch.0, "portfolio-1").is_err());
+
+        drop(lease);
+
+        let next = PortfolioLease::acquire(&scratch.0, "portfolio-1")
+            .expect("released portfolio must be available despite duplicate descriptor");
+
+        drop(duplicate);
+
+        // Closing an old duplicate must not release the new owner.
+        assert!(PortfolioLease::acquire(&scratch.0, "portfolio-1").is_err());
+        drop(next);
+        assert!(PortfolioLease::acquire(&scratch.0, "portfolio-1").is_ok());
     }
 }
