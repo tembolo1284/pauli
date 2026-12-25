@@ -20,6 +20,7 @@ riskrt-crypto = { path = "../../../riskrt/crates/riskrt-crypto" }
 riskrt-pauli = { path = "../../../riskrt/integrations/pauli" }
 
 serde_json = "1"
+sha2 = "0.10"
 
 [lints.rust]
 unsafe_code = "forbid"

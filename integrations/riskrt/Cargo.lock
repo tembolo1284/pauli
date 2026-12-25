@@ -685,6 +685,7 @@ dependencies = [
  "riskrt-crypto",
  "riskrt-pauli",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

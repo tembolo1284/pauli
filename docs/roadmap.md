@@ -520,11 +520,70 @@ Execution belongs to Pauli.
   bid-relative offset and hard price ceiling.
 - Shared exact cent/lot sizing and positive-offset mathematics.
 - Distinct planning-only budget type that cannot widen the pilot cap.
-- Next: bind the selected policy to riskrt approval, exact reservation,
-  final market revalidation and durable post-trade/recovery evidence.
+- Separate standalone offline riskrt integration binds the selected policy
+  to a SHA-256 proposal identity and the existing immutable Pauli intent.
+- Exact risk reservation, newer market validation without repricing,
+  one durable consumption and read-only stable restart receipt.
+- Next: parameterized supervised preview/risk authorization contract and
+  durable post-trade/recovery evidence for that contract.
 - Retain the existing live pilot limits until independently authorized.
 - Marketable IOC submission and sell-side inventory controls remain
   subsequent milestones.
+
+#### Part 7B batch 2 — offline policy binding
+
+The isolated `integrations/riskrt` workspace accepts the original typed
+passive snapshot, explicit budget, offset and hard ceiling, scope/leg/order/
+approval IDs, observation clock and deadline. A versioned SHA-256 binding
+covers these controls, original quote and product rules. Its full 64-hex
+digest becomes the riskrt proposal ID and is included in the existing
+Pauli intent fingerprint. It is a content identity, **not a signature**.
+
+Before risk reservation, the planner and riskrt must independently agree on
+rounded limit notional, the 100 bp modeled fee reserve and total cash.
+Riskrt additionally enforces its own portfolio, cash, price, exposure,
+quantity, freshness, duplicate identity and kill-switch checks. The
+reservation uses the existing standalone spot durable reviewer; it does
+not use or modify the separate paper multi-leg package ledger.
+
+Before consumption, require a newer market observation requested in a
+strictly later second than the reservation. Recompute solely to verify
+the original limit, quantity and reserve; any change requires a new
+proposal. Product changes also refuse. The original risk policy and
+snapshot must still be current and exactly match the durable reservation;
+the adapter cannot substitute refreshed risk evidence in place. The
+synthetic timestamps are not live feed authentication.
+
+The prepared object is discarded rather than handed to any transport.
+Recovery inspection reconstructs the proposal using its original inputs
+and checks the persistent risk record. The receipt's outer risk state
+reports actual synthetic reservation/consumption; its nested plan retains
+the original planner's false authorization flags. A consumed hold remains
+active; there is no release, posting, retry or execution completion claim.
+An already consumed approval cannot be consumed again.
+
+Run on an offline development machine with the sibling riskrt repository:
+
+```bash
+bash scripts/passive_risk_binding_demo.sh
+cargo test --offline --locked --manifest-path integrations/riskrt/Cargo.toml
+```
+
+To explore a different synthetic budget/offset/ceiling, use a new directory
+under a temporary root, and retain the same three controls for all actions:
+
+```bash
+sandbox="$(mktemp -d)"
+for action in reserve consume inspect; do
+    cargo run --offline --locked --manifest-path integrations/riskrt/Cargo.toml \
+        --example passive_risk_binding -- "$action" "$sandbox/lab" 100 12 47000
+done
+```
+
+This example uses a fixed fictional portfolio, account and market data.
+Never point it at live state. The supervised live budget remains $25;
+marketable IOC execution, sell authorization, and live cancellation
+remain outside this batch.
 
 ## 9. Known Limitations
 
