@@ -60,8 +60,13 @@ Copied lock files cannot coordinate separate machines.
    history, balances and holds. Repeat host checks and rehearsal.
    Leave the former host inactive until another verified handoff.
 
-The supervised session requires Linux boot ID and uptime. A Mac can
-operate it remotely. The planned Faraday deployment uses one private
+The Mac replayed both prior executions and wallets before its own run on
+2026-12-25. That run made the Mac the source for the next handoff. Git
+carries no live state. Freeze the writer, verify all three trees and replay
+every completed order and wallet before a returning host takes over.
+
+Linux and native macOS support supervised execution.
+The planned Faraday deployment uses one private
 EC2 executor, encrypted EBS for active state and versioned S3 backups.
 Prove recovery on a replacement host with the prior writer disabled.
 Keep the paper deployment separate from live credentials.

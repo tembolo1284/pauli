@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -26,28 +27,8 @@ esac
 
 CREDENTIAL_FILE=.env_dev
 
-[[ -f "$CREDENTIAL_FILE" && ! -L "$CREDENTIAL_FILE" ]] ||
-    die "expected a local regular .env_dev file"
-
-if git ls-files \
-    --error-unmatch \
-    -- "$CREDENTIAL_FILE" >/dev/null 2>&1
-then
-    die ".env_dev is tracked by Git"
-fi
-
-git check-ignore -q -- "$CREDENTIAL_FILE" ||
-    die ".env_dev is not confirmed ignored by Git"
-
-MODE="$(stat -c '%a' -- "$CREDENTIAL_FILE")"
-
-case "$MODE" in
-    600|400)
-        ;;
-    *)
-        die "restrict .env_dev permissions with chmod 600 .env_dev"
-        ;;
-esac
+source "$ROOT/scripts/coinbase_pilot_common.sh"
+pilot_require_credentials
 
 printf '=== Public product observation: %s ===\n' "$PRODUCT"
 

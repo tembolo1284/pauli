@@ -12,7 +12,8 @@ independently of Pauli. Stay present until the order reaches a verified terminal
 If a remainder is working, review cancellation immediately. A GTC order can
 outlive the approval and closing a terminal does nothing to the order.
 
-    cd /home/paullopez/rust-workspace/pauli
+Run these checks from the active checkout.
+
     umask 077
     LOCKS=artifacts/coinbase-live/locks
     cargo fmt --all -- --check
@@ -25,14 +26,14 @@ Leave any .pauli-*.tmp files from interrupted writes alone. Never promote them,
 remove claims, edit records, change state directories or reset locks.
 
 Run the full offline validation in [Supervised execution](supervised-execution.md),
-including the post-trade demo and nine-case restart drill. On this WSL host,
+including the post-trade demo and nine-case restart drill. On WSL,
 review current Windows time source, last sync and offset from PowerShell.
 
     Get-Service -Name W32Time
     w32tm.exe /query /status /verbose
     w32tm.exe /stripchart /computer:time.windows.com /dataonly /samples:15 /period:2
 
-In WSL, check clock continuity after restart or resume. The local 100 ms
+On every host, check clock continuity after restart or resume. The local 100 ms
 divergence limit measures elapsed time. Check UTC offset separately.
 Use one command at a time and stop on unexplained drift or any failure.
 
@@ -157,6 +158,10 @@ is absent, record once. If present, verify. Only then collect wallet balances.
 
     python3 scripts/coinbase_pilot_posttrade.py verify "$ATTEMPT"
     python3 scripts/coinbase_pilot_wallet.py after "$RUN" "$ATTEMPT"
+
+Execution verification always reports `wallet_reconciled: false`. Check the
+separate wallet report for `status: matched`, `within_cap: true`,
+`holds_present: false` and zero unexplained movement in both currencies.
 
 Set OBSERVATION to the exact printed directory. If after.json exists but
 wallet.json is absent, run this offline recovery command once.

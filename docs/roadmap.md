@@ -121,18 +121,19 @@ be assumed to apply to Coinbase.
 | --- | --- | --- |
 | 2026-12-23 | ASUS WSL | One settled fill, replayed again on System76 |
 | 2026-12-24 | System76 Pop!_OS | One settled fill and fresh-process replay |
+| 2026-12-25 | Native macOS arm64 | One order, 10 fills, completion and wallet replayed in a fresh shell |
 
 Each independently authorized post-only GTC buy stayed within its
-$25 modeled cap including fees. Both terminal checkpoints and completion
+$25 modeled cap including fees. All three terminal checkpoints and completion
 records verified. Separate wallet replays matched BTC and USD exactly
-with no remaining holds. Neither pilot exercised a live cancellation.
+with no remaining holds. No pilot exercised a live cancellation.
 
 ### 4.1 Scope
 
 The supervised session starts 5 bps below the bid. Each new order
 requires fresh evidence and separate operator decisions. Never reprice,
 replace or retry automatically. Keep one active
-execution host per portfolio. System76 holds the latest history.
+execution host per portfolio. Verify the latest handoff before switching hosts.
 Follow [Operations](operations.md) and [Post-trade](pilot-posttrade.md)
 for the current procedure. The following component notes are historical.
 
@@ -436,6 +437,19 @@ takes precedence over the backlog below.
   Resume Coinbase export replay, the IOC risk contract and ETH after Gate 3.
 - Gate 4 covers AWS, feed recovery, logging and S3 restore.
 - Gate 5 covers remote Ferrumdesk and supervised integration.
+
+### Future pilot controls
+
+- Allow an operator-selected USD budget including fees. Carry integer cents
+  through preview, both confirmations, approval, cash audit and wallet replay.
+  Keep prior $25 records replayable without relying on current defaults.
+- Allow bounded offsets in basis points from the live bid or offer. Display
+  both quotes, reference side, offset, rounded limit, quantity and cash cost.
+  Enforce tick and lot rules, price guards and post-only checks. Reject stale
+  quotes and crossing limits. Changes require a fresh preview and approval.
+- Test rounding, fees, changed quotes and multi-fill replay offline. Live buys
+  still use a $25 modeled cap and start 5 bps below bid. Offsets of 5 to 50
+  whole bps are currently available only in split practice.
 
 ### Priority 2: Production Execution Lifecycle
 

@@ -64,3 +64,49 @@ fn missing_lock_directory_is_not_created() {
     assert!(PortfolioLease::acquire(&missing, "portfolio-1").is_err());
     assert!(!missing.exists());
 }
+
+#[test]
+fn another_process_is_excluded_until_release() {
+    use std::process::Command;
+    const CHILD: &str = "PAULI_TEST_LOCK_PROBE";
+    if let Ok(mode) = std::env::var(CHILD) {
+        // The parent supplies a private working directory containing a single
+        // fictional lease. Only open the existing lock, never create one here.
+        let path = std::fs::read_dir(".")
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(path.extension().unwrap(), "lock");
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let result = fs2::FileExt::try_lock_exclusive(&f);
+        if mode == "busy" {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        } else {
+            assert_eq!(mode, "free");
+            result.unwrap();
+        }
+        return;
+    }
+
+    let dir = Scratch::new();
+    let lease = PortfolioLease::acquire(&dir.0, "fictional-probe").unwrap();
+    let probe = |mode: &str| {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "another_process_is_excluded_until_release"])
+            .env(CHILD, mode)
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+    };
+    probe("busy");
+    drop(lease);
+    probe("free");
+}

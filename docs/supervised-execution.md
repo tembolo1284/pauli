@@ -9,12 +9,20 @@ practice run as approval. Keep credentials and artifacts out of Git.
 
 From the original checkout, check clock stability after restarts or resume.
 
+Linux compares wall, monotonic and boot time.
+
     python3 scripts/coinbase_pilot_clock.py --seconds 300
 
-The monitor compares elapsed wall, monotonic and boot time. Exit 3 flags
+Native macOS compares wall, awake and continuous time. Keep the Mac
+awake during review. After wake, check UTC and repeat the clock test.
+
+    sntp -t 5 time.apple.com
+    caffeinate -i python3 scripts/coinbase_pilot_clock.py --seconds 300
+
+Exit 3 flags
 a reversal or divergence over 100 ms. Exit 2 means invalid input or
-unavailable clocks. Review sampling gaps and monotonic_minus_raw_ms
-separately. The raw delta is diagnostic. Exit 0 covers the sampled interval
+unavailable clocks. Review sampling gaps and monotonic_minus_raw_ms on Linux
+or awake_minus_monotonic_ms on macOS. Exit 0 covers the sampled interval
 only. Check UTC accuracy separately. Keep live execution on hold during
 unexplained clock steps or unstable synchronization.
 
@@ -108,11 +116,13 @@ the check. Identity recovery uses a separate positive lookup.
 
 Expiry is the earlier of creation plus 30 seconds and evidence recording
 plus 60 seconds. Both prompts share the deadline. Linux compares elapsed
-UTC, /proc/uptime and a local Instant. The largest elapsed estimate wins
-with 10 ms reserved once for uptime truncation. Split handoffs require
+UTC, /proc/uptime and a local Instant. macOS checks kern.bootsessionuuid,
+UTC, continuous time, awake time and a local Instant. Keep both prompts
+on the original host and boot. The largest elapsed estimate wins
+with 10 ms reserved once on both platforms. Split handoffs require
 the same boot ID, original and saved samples, elapsed budget and expiry.
 Missing evidence, reversal, boot change, expiry or divergence above
-100 ms against uptime stops the session.
+100 ms between clocks stops the session.
 
 Clock version 2 uses milliseconds. setup_ms covers draft, baseline check
 and key check. handoff_ms measures boot-relative time across processes.

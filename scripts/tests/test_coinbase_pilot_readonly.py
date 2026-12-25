@@ -14,14 +14,14 @@ SCRIPT = (
 
 @unittest.skipUnless(
     os.name == "posix" and shutil.which("git"),
-    "requires the Linux shell laboratory and Git",
+    "requires Bash and Git",
 )
 class ReadOnlyPilotTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
 
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.trace = self.root / "cargo.trace"
         self.credentials = self.root / ".env_dev"
 
@@ -33,6 +33,9 @@ class ReadOnlyPilotTests(unittest.TestCase):
         )
 
         shutil.copyfile(SCRIPT, self.script)
+
+        common = SCRIPT.with_name("coinbase_pilot_common.sh")
+        shutil.copyfile(common, self.script.with_name(common.name))
 
         subprocess.run(
             ["git", "init", "-q", str(self.root)],

@@ -34,7 +34,9 @@ pub fn remaining(start: u64, last: u64, now: u64, elapsed: u64, expiry: u64) -> 
 impl Clock {
     pub fn begin() -> Result<Self> {
         let timer = Instant::now();
-        let process = cfg!(target_os = "linux").then(Point::read).transpose()?;
+        let process = cfg!(any(target_os = "linux", target_os = "macos"))
+            .then(Point::read)
+            .transpose()?;
         let start = match &process {
             Some(p) => p.wall,
             None => now_millis()?,
@@ -85,7 +87,7 @@ impl Clock {
         self.sample(expiry)?;
         self.state
             .clone()
-            .ok_or_else(|| "session handoff requires Linux procfs".into())
+            .ok_or_else(|| "session handoff requires a supported boot clock".into())
     }
 
     #[allow(dead_code)]
@@ -95,7 +97,7 @@ impl Clock {
         let p = c
             .process
             .as_ref()
-            .ok_or("session handoff requires Linux procfs")?;
+            .ok_or("session handoff requires a supported boot clock")?;
         let gap = p.since(&state.last)?;
         state.advance(p.clone(), 0)?;
         c.start = start;

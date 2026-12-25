@@ -24,7 +24,14 @@ pilot_require_credentials() {
     git check-ignore -q -- "$file" ||
         pilot_die ".env_dev is not confirmed ignored by Git"
 
-    mode="$(stat -c '%a' -- "$file")"
+    # Use the same permission bits on BSD and GNU systems, including set-ID bits.
+    mode="$(python3 -I -c '
+import os, stat, sys
+entry = os.lstat(sys.argv[1])
+if not stat.S_ISREG(entry.st_mode) or entry.st_uid != os.geteuid():
+    sys.exit(1)
+print(format(stat.S_IMODE(entry.st_mode), "o"))
+' "$file")" || pilot_die "credential metadata check failed"
 
     case "$mode" in
         600|400)
@@ -72,4 +79,25 @@ pilot_require_artifact_root() {
 
     [[ -z "$(git ls-files -- "$directory")" ]] ||
         pilot_die "pilot artifact directory contains tracked files"
+}
+
+# Require the original physical directory. Do not erase a parent symlink
+# or a ".." component before handing the path to the Rust checks.
+pilot_state_directory() {
+    python3 -I - "$1" <<'PY'
+from pathlib import Path
+import sys
+
+raw = sys.argv[1]
+path = Path(raw)
+if not raw or ".." in path.parts or any(ord(ch) < 32 for ch in raw):
+    sys.exit("invalid state directory")
+try:
+    physical = path.resolve(strict=True)
+except (OSError, RuntimeError):
+    sys.exit("state directory unavailable")
+if not physical.is_dir() or physical != path.absolute():
+    sys.exit("state directory must be physical and existing")
+print(physical)
+PY
 }

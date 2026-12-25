@@ -62,3 +62,7 @@ required-features = ["live-trading"]
 
 [lints]
 workspace = true
+
+# Time sampling for the supervised examples and their tests only.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nix = { version = "0.31.4", default-features = false, features = ["time"] }

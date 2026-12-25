@@ -11,6 +11,7 @@ fn point(wall: u64, up: u64) -> Point {
         wall: 1000 + wall,
         up: 100_000 + up,
         boot: "boot-a".into(),
+        awake_ms: None,
     }
 }
 
@@ -94,7 +95,7 @@ fn checkpoint_rejects_rebinding_and_undercounting() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn restore_checks_kernel_identity_and_pins_expiry() -> Result<()> {
     let mut c = clock::Clock::begin()?;
@@ -140,4 +141,57 @@ fn veto_precedes_live_state_and_credentials() {
     .unwrap_err();
     assert_eq!(e.to_string(), "test veto");
     assert!(!s.claims().exists() && !s.locks().exists());
+}
+
+fn mac_point(delta: u64, awake_delta: u64) -> Point {
+    Point {
+        awake_ms: Some(80_000 + awake_delta),
+        ..point(delta, delta)
+    }
+}
+
+#[test]
+fn mac_sleep_during_split_review_consumes_time_and_stops_resume() {
+    let mut s = review();
+    s.origin = mac_point(0, 0);
+    s.last = s.origin.clone();
+    assert_eq!(s.advance(mac_point(4000, 4000), 0).unwrap(), 25_990);
+    let mut saved: Stamp = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    saved.verify(1000, 5000, 31_000).unwrap();
+    assert!(saved.advance(mac_point(5500, 4200), 0).is_err());
+    assert!(saved.advance(mac_point(4001, 3999), 0).is_err());
+    assert!(saved.advance(point(4001, 4001), 0).is_err());
+    assert_eq!(saved.last.wall, 5000);
+    assert!(saved.advance(mac_point(30_000, 30_000), 0).is_err());
+}
+
+#[test]
+fn mac_sleep_small_steps_cannot_accumulate_or_extend_deadline() {
+    let mut s = review();
+    s.origin = mac_point(0, 0);
+    s.last = s.origin.clone();
+    assert_eq!(s.advance(mac_point(1000, 940), 0).unwrap(), 28_990);
+    assert!(s.advance(mac_point(2000, 1880), 0).is_err());
+    assert!(mac_point(1100, 1000).since(&mac_point(0, 0)).is_ok());
+    assert!(mac_point(1101, 1000).since(&mac_point(0, 0)).is_err());
+}
+
+#[test]
+fn linux_stamp_encoding_stays_compatible() {
+    let raw = r#"{"wall":1000,"up":100000,"boot":"boot-a"}"#;
+    let p: Point = serde_json::from_str(raw).unwrap();
+    assert_eq!(serde_json::to_string(&p).unwrap(), raw);
+    assert!(mac_point(0, 0).since(&p).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_macos_has_both_clocks_and_same_kernel_session() {
+    let a = Point::read().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    let b = Point::read().unwrap();
+    assert!(a.awake_ms.is_some() && b.awake_ms > a.awake_ms);
+    assert!(b.up > a.up);
+    assert_eq!(a.boot.len(), 64);
+    assert!(b.since(&a).unwrap() > 0);
 }

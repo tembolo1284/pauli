@@ -158,7 +158,10 @@ Planck paper execution is implemented. Cross-project acceptance is gated.
 
 Part 5A is complete. The BTC-USD marketable IOC planning and View-only preview were validated on System76. IOC submission remains unauthorized and unimplemented.
 
-Part 5B covers housekeeping and offline build stabilization. ASUS is the development host; System76 retains authoritative live execution history.
+Part 5B covers housekeeping and offline build stabilization. The supervised BTC-USD
+pilot ran on WSL, Pop!_OS and native macOS on Apple silicon.
+Follow the [single-host handoff](docs/operations.md#changing-the-execution-host)
+before switching machines.
 
 Run `bash scripts/check_offline.sh` for the consolidated offline regression suite.
 

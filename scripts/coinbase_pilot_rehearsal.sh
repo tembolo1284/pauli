@@ -42,34 +42,15 @@ CENTS=$(( 10#$WHOLE * 100 + 10#${FRACTION:0:2} ))
 [[ -d "$4" && ! -L "$4" ]] ||
     die "existing lock directory required"
 
-CLAIM_DIR="$(realpath -e -- "$3")"
-LOCK_DIR="$(realpath -e -- "$4")"
+source "$ROOT/scripts/coinbase_pilot_common.sh"
+CLAIM_DIR="$(pilot_state_directory "$3")"
+LOCK_DIR="$(pilot_state_directory "$4")"
 
 [[ "$CLAIM_DIR" != "$LOCK_DIR" ]] ||
     die "claim and lock directories must be distinct"
 
 ENV_FILE=.env_dev
-
-[[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] ||
-    die "expected a local regular .env_dev file"
-
-if git ls-files \
-    --error-unmatch \
-    -- "$ENV_FILE" >/dev/null 2>&1
-then
-    die ".env_dev is tracked by Git"
-fi
-
-git check-ignore -q -- "$ENV_FILE" ||
-    die ".env_dev is not confirmed ignored by Git"
-
-case "$(stat -c '%a' -- "$ENV_FILE")" in
-    600|400)
-        ;;
-    *)
-        die "restrict .env_dev permissions with chmod 600 .env_dev"
-        ;;
-esac
+pilot_require_credentials
 
 ARTIFACT_ROOT=artifacts/coinbase-pilot-rehearsal
 

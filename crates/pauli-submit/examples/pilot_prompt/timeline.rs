@@ -1,8 +1,9 @@
-//! Linux boot-relative milliseconds plus an independent UTC deadline.
+//! Boot-relative milliseconds plus an independent UTC deadline.
 use super::Result;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::fs;
+
+#[path = "host.rs"]
+mod host;
 
 const TICK: u64 = 10;
 const MAX_SKEW: u64 = 100;
@@ -13,6 +14,8 @@ pub struct Point {
     pub wall: u64,
     pub up: u64,
     pub boot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awake_ms: Option<u64>,
 }
 
 pub fn uptime(text: &str) -> Result<u64> {
@@ -33,34 +36,12 @@ pub fn uptime(text: &str) -> Result<u64> {
 
 impl Point {
     pub fn read() -> Result<Self> {
-        if !cfg!(target_os = "linux") {
-            return Err("session handoff requires Linux procfs".into());
-        }
-        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-        let id = id.trim();
-        if id.len() != 36
-            || !id.bytes().enumerate().all(|(i, b)| {
-                if matches!(i, 8 | 13 | 18 | 23) {
-                    b == b'-'
-                } else {
-                    b.is_ascii_hexdigit()
-                }
-            })
-        {
-            return Err("invalid Linux boot ID".into());
-        }
-        let boot = format!("{:x}", Sha256::digest(id));
-        let up = uptime(&fs::read_to_string("/proc/uptime")?)?;
-        Ok(Self {
-            wall: pauli_submit::now_millis()?,
-            up,
-            boot,
-        })
+        host::sample()
     }
 
     pub fn since(&self, from: &Self) -> Result<u64> {
         if self.boot != from.boot {
-            return Err("Linux boot changed".into());
+            return Err("host boot session changed".into());
         }
         let wall = self
             .wall
@@ -71,7 +52,18 @@ impl Point {
             .checked_sub(from.up)
             .ok_or("boot clock moved backwards")?;
         check_delta(wall, up)?;
-        Ok(up)
+        match (from.awake_ms, self.awake_ms) {
+            (None, None) => Ok(up),
+            (Some(start), Some(end)) => {
+                let awake = end
+                    .checked_sub(start)
+                    .ok_or("awake clock moved backwards")?;
+                check_delta(up, awake)?;
+                check_delta(wall, awake)?;
+                Ok(up.max(awake))
+            }
+            _ => Err("missing or mismatched awake clock".into()),
+        }
     }
 }
 
@@ -108,7 +100,7 @@ impl Stamp {
     pub fn advance(&mut self, now: Point, local_floor: u64) -> Result<u64> {
         now.since(&self.last)?;
         let up = now.since(&self.origin)?;
-        // Reserve one procfs centisecond for truncation, once per review.
+        // Keep the original 10 ms rounding reserve once on both platforms.
         let used = self
             .used
             .max(local_floor)
@@ -124,5 +116,37 @@ impl Stamp {
         self.last = now;
         self.used = used;
         Ok(left)
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::host::{boot_key, millis};
+
+    #[test]
+    fn boot_names_are_strict_and_platform_separated() {
+        use sha2::{Digest, Sha256};
+        let id = "a0b3c2f5-021e-473d-bbed-F2B00C546B0A";
+        let linux = boot_key(&format!("{id}\n"), false).unwrap();
+        assert_eq!(linux, format!("{:x}", Sha256::digest(id)));
+        assert_ne!(linux, boot_key(id, true).unwrap());
+        for bad in [
+            "",
+            "00000000-0000-0000-0000-000000000000",
+            "a0b3c2f5_021e-473d-bbed-F2B00C546B0A",
+            "g0b3c2f5-021e-473d-bbed-F2B00C546B0A",
+            &format!("{id}\n\n"),
+            &format!("{id} extra"),
+        ] {
+            assert!(boot_key(bad, true).is_err());
+        }
+    }
+
+    #[test]
+    fn checked_millisecond_conversion() {
+        assert_eq!(millis(5, 999_999_999).unwrap(), 5999);
+        for (s, ns) in [(-1, 0), (1, -1), (0, 1_000_000_000), (i64::MAX, 0)] {
+            assert!(millis(s, ns).is_err());
+        }
     }
 }

@@ -14,14 +14,14 @@ SCRIPT = (
 
 @unittest.skipUnless(
     os.name == "posix" and shutil.which("git"),
-    "requires Linux shell laboratory and Git",
+    "requires Bash and Git",
 )
 class PilotRehearsalTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
 
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.trace = self.root / "cargo.trace"
 
         for name in (
@@ -40,6 +40,9 @@ class PilotRehearsalTests(unittest.TestCase):
             SCRIPT,
             self.script,
         )
+
+        common = SCRIPT.with_name("coinbase_pilot_common.sh")
+        shutil.copyfile(common, self.script.with_name(common.name))
 
         subprocess.run(
             ["git", "init", "-q", str(self.root)],
@@ -256,6 +259,28 @@ class PilotRehearsalTests(unittest.TestCase):
         self.assert_no_cargo(
             self.run_script()
         )
+
+    def test_redirected_and_parent_paths_stop_before_cargo(self):
+        (self.root / "alias").symlink_to(self.root, target_is_directory=True)
+        for bad in ("alias/claims", "locks/../claims", "claims\n"):
+            with self.subTest(claims=bad):
+                self.assert_no_cargo(self.run_script(claims=bad))
+
+    def test_private_path_and_safe_modes_need_no_gnu_utilities(self):
+        for name in ("realpath", "stat"):
+            tool = self.root / "bin" / name
+            tool.write_text("#!/bin/sh\nexit 96\n")
+            tool.chmod(0o700)
+        (self.root / ".env_dev").chmod(0o400)
+        (self.root / "my claims").mkdir()
+        result = self.run_script(claims="my claims")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("not-a-secret", result.stdout + result.stderr)
+
+    def test_bad_modes_block_rehearsal(self):
+        for mode in (0o640, 0o666, 0o700, 0o1600):
+            (self.root / ".env_dev").chmod(mode)
+            self.assert_no_cargo(self.run_script())
 
     def test_preview_failure_never_runs_rehearsal(self):
         self.env["FAIL_STAGE"] = "preview"

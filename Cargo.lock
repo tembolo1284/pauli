@@ -606,6 +606,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.31.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -696,6 +708,7 @@ dependencies = [
  "ed25519-dalek",
  "fs2",
  "getrandom 0.2.17",
+ "nix",
  "pauli-coinbase",
  "pauli-core",
  "pauli-intent",
