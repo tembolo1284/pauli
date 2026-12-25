@@ -22,7 +22,8 @@ impl Scratch {
         loop {
             let number = NEXT_ID.fetch_add(1, Ordering::Relaxed);
 
-            let path = std::env::temp_dir().join(format!(
+            let root = fs::canonicalize(std::env::temp_dir()).expect("resolve test temp dir");
+            let path = root.join(format!(
                 "pauli-pilot-venue-gate-{}-{number}",
                 std::process::id(),
             ));

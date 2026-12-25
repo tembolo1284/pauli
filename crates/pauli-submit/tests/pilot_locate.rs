@@ -62,7 +62,8 @@ fn same_digest_with_different_cap_is_refused() {
 
     drop(claim_once(s.claims(), other, 2_100).unwrap());
 
-    assert!(locate(&s.0.join("approved.json"), &s.0,).is_err(),);
+    let error = locate(&s.0.join("approved.json"), &s.0).unwrap_err();
+    assert_eq!(error.to_string(), "ambiguous or different saved approval");
 }
 
 #[test]
