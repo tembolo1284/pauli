@@ -74,6 +74,11 @@ impl Context {
         })
     }
 
+    #[allow(dead_code)]
+    pub fn lease(&self) -> &PortfolioLease {
+        &self._lease
+    }
+
     pub fn accepted(&self) -> Result<AcceptedClaim, Box<dyn Error>> {
         Ok(AcceptedClaim::load(&self.path)?)
     }

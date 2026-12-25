@@ -83,132 +83,142 @@ impl CompletedSource {
     }
 
     pub fn body(&self) -> Result<Value, Box<dyn Error>> {
-        let claim = &self.claim;
-
-        let completion = completion_path(claim);
-
-        let evidence_path = terminal_directory(claim).join("venue-evidence.json");
-
-        let completed_bytes = storage::bytes(&completion)?;
-
-        let claim_bytes = storage::bytes(claim.path())?;
-
-        let evidence_bytes = storage::bytes(&evidence_path)?;
-
-        let recovered = recover_completion(claim)?;
-
-        let evidence = VenueEvidence::load(claim, &evidence_path)?;
-
-        let units = SettlementUnits::from_claim(claim)?;
-
-        if audit(claim, &evidence, &units)? != recovered || !recovered.terminal_ready {
-            return Err("terminal completion and evidence disagree".into());
-        }
-
-        let scope = Scope {
-            mode: claim.mode(),
-
-            portfolio_id: claim.portfolio_id().to_owned(),
-
-            product_id: claim.product_id().to_owned(),
-
-            client_order_id: claim.client_order_id().to_owned(),
-
-            venue_order_id: claim.venue_order_id().to_owned(),
-        };
-
-        for id in [
-            &scope.portfolio_id,
-            &scope.product_id,
-            &scope.client_order_id,
-            &scope.venue_order_id,
-        ] {
-            normalize::identifier(id)?;
-        }
-
-        let asset = match scope.product_id.as_str() {
-            "BTC-USD" => "BTC",
-            "ETH-USD" => "ETH",
-            "SOL-USD" => "SOL",
-
-            _ => {
-                return Err("unsupported spot USD product".into());
-            }
-        };
-
-        let (executions, totals) =
-            normalize::normalize(&scope, evidence.unique_fills(claim)?, claim.limit_price())?;
-
-        let base = parse_increment(&units.base_increment)?;
-
-        let historical = ExactDecimal::from_units(recovered.recovered_filled_lots, base)?;
-
-        let requested = ExactDecimal::parse(claim.base_size())?;
-
-        let filled = ExactDecimal::parse(&totals.filled_base)?;
-
-        if totals.execution_count != recovered.unique_fills
-            || filled != historical
-            || filled.compare(requested)?.is_gt()
-            || ExactDecimal::parse(&totals.gross_quote)?
-                != ExactDecimal::parse(&recovered.recovered_value)?
-            || ExactDecimal::parse(&totals.commission_reported)?
-                != ExactDecimal::parse(&recovered.recovered_commission)?
-        {
-            return Err("normalized export totals differ from completion".into());
-        }
-
-        let inspection = inspect_attempt(claim.path())?;
-
-        let export_id = scope.export_id()?;
-
-        if storage::bytes(&completion)? != completed_bytes
-            || storage::bytes(claim.path())? != claim_bytes
-            || storage::bytes(&evidence_path)? != evidence_bytes
-            || recover_completion(claim)? != recovered
-        {
-            return Err("canonical source changed during export".into());
-        }
-
-        Ok(json!({
-            "export_id": export_id,
-            "venue": "coinbase-spot",
-            "scope": scope,
-
-            "plan_digest": inspection.plan_digest,
-
-            "claim_sha256":
-                storage::sha(&claim_bytes),
-
-            "completion_sha256":
-                storage::sha(&completed_bytes),
-
-            "evidence_file_sha256":
-                storage::sha(&evidence_bytes),
-
-            "identity_recovered": claim.is_recovered(),
-
-            "terminal_status": recovered.venue_status,
-
-            "side": "BUY",
-            "base_asset": asset,
-            "quote_asset": "USD",
-
-            "requested_base": requested.to_string(),
-
-            "limit_price":
-                ExactDecimal::parse(claim.limit_price())?
-                    .to_string(),
-
-            "base_increment": units.base_increment,
-            "price_increment": units.price_increment,
-
-            "executions": executions,
-            "totals": totals,
-
-            "execution_reconciled": true,
-            "accounting_posted": false,
-            "trading_authorized": false
-        }))
+        completed_body(&self.claim, &self._lease)
     }
+}
+
+/// Reconstruct an export while the caller retains the original portfolio lease.
+pub fn completed_body(
+    claim: &AcceptedClaim,
+    lease: &PortfolioLease,
+) -> Result<Value, Box<dyn Error>> {
+    if lease.portfolio_id() != claim.portfolio_id() {
+        return Err("portfolio lease mismatch".into());
+    }
+
+    let completion = completion_path(claim);
+
+    let evidence_path = terminal_directory(claim).join("venue-evidence.json");
+
+    let completed_bytes = storage::bytes(&completion)?;
+
+    let claim_bytes = storage::bytes(claim.path())?;
+
+    let evidence_bytes = storage::bytes(&evidence_path)?;
+
+    let recovered = recover_completion(claim)?;
+
+    let evidence = VenueEvidence::load(claim, &evidence_path)?;
+
+    let units = SettlementUnits::from_claim(claim)?;
+
+    if audit(claim, &evidence, &units)? != recovered || !recovered.terminal_ready {
+        return Err("terminal completion and evidence disagree".into());
+    }
+
+    let scope = Scope {
+        mode: claim.mode(),
+
+        portfolio_id: claim.portfolio_id().to_owned(),
+
+        product_id: claim.product_id().to_owned(),
+
+        client_order_id: claim.client_order_id().to_owned(),
+
+        venue_order_id: claim.venue_order_id().to_owned(),
+    };
+
+    for id in [
+        &scope.portfolio_id,
+        &scope.product_id,
+        &scope.client_order_id,
+        &scope.venue_order_id,
+    ] {
+        normalize::identifier(id)?;
+    }
+
+    let asset = match scope.product_id.as_str() {
+        "BTC-USD" => "BTC",
+        "ETH-USD" => "ETH",
+        "SOL-USD" => "SOL",
+
+        _ => {
+            return Err("unsupported spot USD product".into());
+        }
+    };
+
+    let (executions, totals) =
+        normalize::normalize(&scope, evidence.unique_fills(claim)?, claim.limit_price())?;
+
+    let base = parse_increment(&units.base_increment)?;
+
+    let historical = ExactDecimal::from_units(recovered.recovered_filled_lots, base)?;
+
+    let requested = ExactDecimal::parse(claim.base_size())?;
+
+    let filled = ExactDecimal::parse(&totals.filled_base)?;
+
+    if totals.execution_count != recovered.unique_fills
+        || filled != historical
+        || filled.compare(requested)?.is_gt()
+        || ExactDecimal::parse(&totals.gross_quote)?
+            != ExactDecimal::parse(&recovered.recovered_value)?
+        || ExactDecimal::parse(&totals.commission_reported)?
+            != ExactDecimal::parse(&recovered.recovered_commission)?
+    {
+        return Err("normalized export totals differ from completion".into());
+    }
+
+    let inspection = inspect_attempt(claim.path())?;
+
+    let export_id = scope.export_id()?;
+
+    if storage::bytes(&completion)? != completed_bytes
+        || storage::bytes(claim.path())? != claim_bytes
+        || storage::bytes(&evidence_path)? != evidence_bytes
+        || recover_completion(claim)? != recovered
+    {
+        return Err("canonical source changed during export".into());
+    }
+
+    Ok(json!({
+        "export_id": export_id,
+        "venue": "coinbase-spot",
+        "scope": scope,
+
+        "plan_digest": inspection.plan_digest,
+
+        "claim_sha256":
+            storage::sha(&claim_bytes),
+
+        "completion_sha256":
+            storage::sha(&completed_bytes),
+
+        "evidence_file_sha256":
+            storage::sha(&evidence_bytes),
+
+        "identity_recovered": claim.is_recovered(),
+
+        "terminal_status": recovered.venue_status,
+
+        "side": "BUY",
+        "base_asset": asset,
+        "quote_asset": "USD",
+
+        "requested_base": requested.to_string(),
+
+        "limit_price":
+            ExactDecimal::parse(claim.limit_price())?
+                .to_string(),
+
+        "base_increment": units.base_increment,
+        "price_increment": units.price_increment,
+
+        "executions": executions,
+        "totals": totals,
+
+        "execution_reconciled": true,
+        "accounting_posted": false,
+        "trading_authorized": false
+    }))
 }
