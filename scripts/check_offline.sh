@@ -155,6 +155,10 @@ printf '\n=== Durable IOC risk binding (fixture only) ===\n'
 
 bash scripts/ioc_risk_binding_demo.sh
 
+printf '\n=== Durable IOC execution and recovery simulation ===\n'
+
+bash scripts/ioc_simulation_demo.sh
+
 printf '\n=== Preview-bound risk authorization (fixture only) ===\n'
 
 bash scripts/preview_authorization_demo.sh

@@ -1,6 +1,7 @@
 //! Fixture-only IOC reservation and consumption, with no prepared order,
 //! transport, live authority, posting, or release.
 mod proposal;
+pub mod simulation;
 pub use proposal::{IocProposal, IocProposalInputs};
 
 use pauli_intent::budget::FEE_BUFFER_BPS;

@@ -775,6 +775,38 @@ Only run it deliberately; the offline checker never opens credentials
 or contacts the venue. No live IOC submission capability or authority
 is added. Retained diagnostic evidence is not a risk approval.
 
+### Part 7C Batch 4 — Durable fixture IOC execution and recovery
+
+The standalone riskrt integration now consumes the existing fixture IOC
+approval and journals one synthetic attempt. It creates a new execution
+directory, persists the claim and registration, consumes risk authority,
+and synchronizes the Pauli send marker before publishing the simulated
+report. This is not an authenticated preview-bound approval and cannot
+construct a live submission transport.
+
+- Fixed fictional depth gives full, partial or zero fills at or below
+  the immutable limit. Remainders receive simulated destination
+  cancellation. The fictional fee is 50 bps of each exact fill value;
+  gross plus commission must fit the modeled reservation and cash cap.
+- The terminal report must agree with replayed core lifecycle quantity,
+  count and status. Reopening requires the consumed risk record, exact
+  claim, retained deterministic report and exact journal prefix.
+- Recovery can append only missing reconciliation events from the
+  retained report. A send marker without a report is inconclusive;
+  a second attempt refuses even after restart. Existing completion
+  records must match the entire reconstructed journal.
+- The demo interrupts after the send marker and after the report with
+  a journal prefix, then uses fresh processes to recover or refuse.
+  It verifies identical completion receipts and unchanged journal
+  bytes on repeated recovery and duplicate attempts.
+- All holds remain retained. Modeled debit and cancellation are not
+  postings, release authority, real fills or proof of venue continuity.
+  Separate fixture roots do not provide distributed deduplication.
+  Corrupt or partial evidence is not repaired automatically.
+
+Run `bash scripts/ioc_simulation_demo.sh` with the sibling riskrt
+fixture adapter. The offline checker invokes it without credentials.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
