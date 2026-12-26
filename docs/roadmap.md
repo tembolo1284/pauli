@@ -613,6 +613,45 @@ Never point it at live state. The supervised live budget remains $25;
 marketable IOC execution, sell authorization, and live cancellation
 remain outside this batch.
 
+### Part 7B Batch 4 — Preview-bound synthetic risk admission
+
+The standalone riskrt integration now accepts an integrity-checked Batch 3
+diagnostic only for the fixed fictional portfolio and Fixture provenance.
+An independent caller supplies the exact expected digest, budget, offset,
+ceiling and portfolio. A content digest does not establish authenticated
+provenance or human identity. Live diagnostic files are refused here.
+
+The full diagnostic digest determines the logical proposal, order and
+approval identities; the existing immutable policy binding then commits
+to the order economics and deadline. The original Batch 2 identities are
+unchanged. Every reservation is independently assessed by riskrt; the
+available balance in its snapshot cannot exceed the checked observation.
+The deadline is no later than five seconds after diagnostic completion or
+the original diagnostic window, rounded down to whole seconds. The risk
+journal may shorten it further.
+
+Both admission and consumption refuse changes to the reviewed price,
+quantity, reserve, product rules or scope. Consumption also requires newly
+observed market and portfolio evidence after reservation, and uses the
+same independently supplied risk policy and snapshot as the durable approval.
+After recovery the same diagnostic reconstructs the same stable receipt.
+Duplicate consumption is refused with the hold retained. Separate files
+or journals are not distributed deduplication; one authoritative journal
+and portfolio owner remain mandatory.
+
+The final fresh observations are checked in-process, not independently
+attested or added to the risk journal. The journal binds the original
+diagnostic digest through the existing proposal fingerprint; retain that
+diagnostic and the operator-reviewed digest. No live order or network
+path is added. Authenticated provenance, operator identity, durable
+final-observation evidence and production authorization remain open.
+The existing supervised $25 limit is unchanged.
+
+Run `bash scripts/preview_authorization_demo.sh` on the offline development
+machine with the sibling riskrt source. The $25, $100 and $1000 cases are
+fictional, not live budgets. The demo checks byte-identical recovery
+receipts, changed-budget refusals, and duplicate-consumption refusals.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.

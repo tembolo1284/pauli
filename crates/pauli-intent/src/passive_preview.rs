@@ -23,14 +23,14 @@ use crate::{IntentError, failure};
 const SCHEMA: &str = "pauli.passive-preview-diagnostic.v1";
 const MAX_BYTES: u64 = 1024 * 1024;
 pub const MAX_WINDOW_MS: u64 = 15_000;
-const POLICY: MarketPolicy = MarketPolicy {
+pub const POLICY: MarketPolicy = MarketPolicy {
     max_quote_age_ms: 5_000,
     max_round_trip_ms: 5_000,
     max_future_skew_ms: 2_000,
     max_spread_basis_points: 10,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Controls {
     pub portfolio_id: String,
@@ -385,6 +385,25 @@ pub fn save(path: &Path, capture: &Capture) -> Result<String, IntentError> {
 /// Read-only replay. A content digest is not a signature or proof that the
 /// caller obtained observations over an authenticated connection.
 pub fn verify(path: &Path) -> Result<String, IntentError> {
+    Ok(load_verified(path)?.sha256)
+}
+
+/// Integrity-checked observations, not authenticated venue evidence.
+pub struct VerifiedDiagnostic {
+    sha256: String,
+    capture: Capture,
+}
+
+impl VerifiedDiagnostic {
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+    pub fn capture(&self) -> &Capture {
+        &self.capture
+    }
+}
+
+pub fn load_verified(path: &Path) -> Result<VerifiedDiagnostic, IntentError> {
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(err)?
@@ -406,5 +425,8 @@ pub fn verify(path: &Path) -> Result<String, IntentError> {
     if digest(&envelope.record)? != envelope.sha256 || evaluate(&capture)? != envelope.record {
         return Err(failure("diagnostic digest or replay mismatch"));
     }
-    Ok(envelope.sha256)
+    Ok(VerifiedDiagnostic {
+        sha256: envelope.sha256,
+        capture,
+    })
 }

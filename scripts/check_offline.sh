@@ -142,6 +142,10 @@ cargo clippy \
     --all-targets \
     -- -D warnings
 
+printf '\n=== Preview-bound risk authorization (fixture only) ===\n'
+
+bash scripts/preview_authorization_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \

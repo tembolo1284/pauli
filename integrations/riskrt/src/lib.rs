@@ -3,6 +3,7 @@
 //! Neither this crate nor its recovery report grants live authority.
 
 pub mod policy_binding;
+pub mod preview_authorization;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
