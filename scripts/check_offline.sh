@@ -106,6 +106,10 @@ printf '\n=== Configurable passive preview diagnostic regression ===\n'
 
 cargo test --offline --locked -p pauli-intent --example passive_preview
 
+printf '\n=== Configurable marketable IOC policy regression ===\n'
+
+bash scripts/ioc_policy_demo.sh
+
 printf '\n=== IOC preview regression ===\n'
 
 cargo test \

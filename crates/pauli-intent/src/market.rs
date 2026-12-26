@@ -148,5 +148,6 @@ pub(crate) fn exact_price_ticks(value: &str, spec: &InstrumentSpec) -> Result<u6
 }
 
 pub mod ioc;
+pub mod ioc_policy;
 
 pub mod passive;

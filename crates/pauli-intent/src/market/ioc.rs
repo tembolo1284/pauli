@@ -3,7 +3,7 @@
 use pauli_coinbase::{PublicProduct, book::TopOfBook, parse_increment};
 use pauli_core::instrument::InstrumentSpec;
 use pauli_core::{ClientOrderId, NewOrder, OrderKind, PriceTicks, Side, TimeInForce};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{MarketPolicy, checked_book, exact_price_ticks};
 use crate::budget::{BudgetSizing, PilotBudget};
@@ -12,7 +12,7 @@ use crate::identity::ExecutionIdentity;
 use crate::intent::OrderIntent;
 use crate::{IntentError, failure};
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub product: PublicProduct,
@@ -42,57 +42,11 @@ impl Snapshot {
         slippage_bps: u16,
         ceiling_usd: &str,
     ) -> Result<BuyPlan, IntentError> {
-        let p = &self.product;
-
-        if p.product_id != "BTC-USD"
-            || p.status != "online"
-            || p.is_disabled
-            || p.trading_disabled
-            || p.cancel_only
-            || p.post_only
-            || p.limit_only
-        {
-            return Err(failure("expected unrestricted online BTC-USD"));
-        }
-
-        let spec = p.instrument_spec().map_err(|e| failure(e.to_string()))?;
-
-        let (_, ask) = checked_book(&spec, &self.book, now_ms, policy)?;
-
-        let lot = spec.quantity_increment();
-
-        for size in [&self.book.bid_size, &self.book.ask_size] {
-            let q = parse_increment(size).map_err(|_| failure("invalid displayed size"))?;
-
-            let units = u128::from(q.atoms()) * 10_u128.pow(lot.scale());
-
-            let step = u128::from(lot.atoms()) * 10_u128.pow(q.scale());
-
-            if units % step != 0 || units / step > u128::from(u64::MAX) {
-                return Err(failure("displayed size must fit whole lots"));
-            }
-        }
-
-        let ceiling = exact_price_ticks(ceiling_usd, &spec)?;
-
-        if ceiling < ask {
-            return Err(failure("best ask exceeds hard ceiling"));
-        }
-
-        // Floor to whole ticks. Never round above either price bound.
-        let collar = u128::from(ask) * (10_000 + u128::from(slippage_bps)) / 10_000;
-
-        let ticks = collar.min(u128::from(ceiling)) as u64;
-
-        let limit = PriceTicks::new(ticks).map_err(|e| failure(e.to_string()))?;
-
+        let selected = select_buy(self, now_ms, policy, slippage_bps, ceiling_usd)?;
+        let spec = selected.spec;
+        let limit = selected.limit;
         let sizing = budget.size(&spec, limit)?;
-
-        let minimum = ExactDecimal::parse(&p.quote_min_size)?;
-
-        if minimum.is_zero() || sizing.limit_notional.compare(minimum)?.is_lt() {
-            return Err(failure("invalid or unmet quote minimum"));
-        }
+        check_quote_minimum(&self.product, sizing)?;
 
         Ok(BuyPlan {
             spec,
@@ -100,6 +54,89 @@ impl Snapshot {
             sizing,
         })
     }
+}
+
+// Private shared arithmetic: the legacy planner and the offline policy
+// must not disagree on price guards or instrument eligibility.
+pub(super) struct Selection {
+    pub spec: InstrumentSpec,
+    pub bid: u64,
+    pub ask: u64,
+    pub ceiling: u64,
+    pub collar: u128,
+    pub limit: PriceTicks,
+}
+
+pub(super) fn select_buy(
+    snapshot: &Snapshot,
+    now_ms: u64,
+    policy: MarketPolicy,
+    slippage_bps: u16,
+    ceiling_usd: &str,
+) -> Result<Selection, IntentError> {
+    let p = &snapshot.product;
+
+    if p.product_id != "BTC-USD"
+        || p.status != "online"
+        || p.is_disabled
+        || p.trading_disabled
+        || p.cancel_only
+        || p.post_only
+        || p.limit_only
+    {
+        return Err(failure("expected unrestricted online BTC-USD"));
+    }
+
+    let spec = p.instrument_spec().map_err(|e| failure(e.to_string()))?;
+
+    let (bid, ask) = checked_book(&spec, &snapshot.book, now_ms, policy)?;
+
+    let lot = spec.quantity_increment();
+
+    for size in [&snapshot.book.bid_size, &snapshot.book.ask_size] {
+        let q = parse_increment(size).map_err(|_| failure("invalid displayed size"))?;
+
+        let units = u128::from(q.atoms()) * 10_u128.pow(lot.scale());
+
+        let step = u128::from(lot.atoms()) * 10_u128.pow(q.scale());
+
+        if units % step != 0 || units / step > u128::from(u64::MAX) {
+            return Err(failure("displayed size must fit whole lots"));
+        }
+    }
+
+    let ceiling = exact_price_ticks(ceiling_usd, &spec)?;
+
+    if ceiling < ask {
+        return Err(failure("best ask exceeds hard ceiling"));
+    }
+
+    // Floor to whole ticks. Never round above either price bound.
+    let collar = u128::from(ask) * (10_000 + u128::from(slippage_bps)) / 10_000;
+
+    let ticks = collar.min(u128::from(ceiling)) as u64;
+
+    let limit = PriceTicks::new(ticks).map_err(|e| failure(e.to_string()))?;
+
+    Ok(Selection {
+        spec,
+        bid,
+        ask,
+        ceiling,
+        collar,
+        limit,
+    })
+}
+
+pub(super) fn check_quote_minimum(
+    product: &PublicProduct,
+    sizing: BudgetSizing,
+) -> Result<(), IntentError> {
+    let minimum = ExactDecimal::parse(&product.quote_min_size)?;
+    if minimum.is_zero() || sizing.limit_notional.compare(minimum)?.is_lt() {
+        return Err(failure("invalid or unmet quote minimum"));
+    }
+    Ok(())
 }
 
 impl BuyPlan {

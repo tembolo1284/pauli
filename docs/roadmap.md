@@ -652,6 +652,42 @@ machine with the sibling riskrt source. The $25, $100 and $1000 cases are
 fictional, not live budgets. The demo checks byte-identical recovery
 receipts, changed-budget refusals, and duplicate-consumption refusals.
 
+### Part 7C Batch 1 — Configurable marketable-limit IOC policy
+
+Offline BTC-USD buy planning now shares exact tick selection and product
+guards with the legacy $25 IOC planner. It uses the separate OfflineBudget
+type ($1000 planning maximum, not an approved risk budget). Slippage is
+explicitly set in whole basis points (0 through 50, with 2 the reference
+default). There is no automatic use of the default in the CLI.
+
+For a buy, select the minimum of the operator's tick-aligned hard ceiling
+and floor(ask_ticks * (10000 + slippage_bps) / 10000). A ceiling below
+the observed ask refuses the plan. A tighter valid ceiling constrains the
+original selection and is reported explicitly. Zero slippage selects the
+observed ask. The limit is marketable only relative to that observation;
+IOC may fill partially or not at all. This is not a market order.
+
+Size the greatest whole-lot quantity at the selected worst-case limit.
+Round notional up to cents, then reserve a modeled 100 bp fee buffer
+rounded up to cents. Venue minimums apply to the planned order. The
+fee model does not guarantee actual venue charges, and neither depth nor
+settlement is established by these calculations. A plan does not create
+any cash hold. Larger planning budgets cannot become PilotBudget.
+
+The report has no order ID, portfolio, approval, transport, live conversion
+or authenticated evidence. Fresh book checks apply at planning only.
+Future batches must bind this original observation and controls to
+riskrt approval and verify the immutable plan against fresh observations
+before any supervised execution. No live IOC admission is added here.
+
+Use the fictional fixture example:
+
+```bash
+cargo run --offline --locked -p pauli-intent --example ioc_policy -- \
+    --offline --budget-usd 100 --slippage-bps 12 --ceiling-usd 47000
+bash scripts/ioc_policy_demo.sh
+```
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
