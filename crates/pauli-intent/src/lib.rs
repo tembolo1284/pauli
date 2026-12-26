@@ -11,6 +11,7 @@ pub mod decimal;
 pub mod evidence;
 pub mod identity;
 pub mod intent;
+pub mod ioc_preview;
 pub mod market;
 pub mod passive_preview;
 pub mod preflight;

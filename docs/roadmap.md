@@ -726,6 +726,55 @@ fresh temporary journal roots; each action is a separate process.
 It verifies byte-identical recovery receipts and unchanged journal
 bytes for changed-control and duplicate-consumption refusals.
 
+### Part 7C Batch 3 — Configurable View-only IOC preview diagnostic
+
+A separate `ioc_preview_diagnostic` example consumes the configurable
+offline IOC policy, without constructing an order intent, client order
+ID or submission payload. The new typed `IocPreviewRequest` reaches
+only the previously restricted preview endpoint; the legacy $25 IOC
+preview and supervised GTC interfaces are unchanged.
+
+- Explicit budget (OfflineBudget, maximum $1000), slippage (0–50 bps),
+  and tick-aligned hard ceiling. These are diagnostic controls, not
+  executable budget authority.
+- One scoped active USD account, View-only key, unrestricted BTC-USD
+  product and adequate cash for the modeled worst-limit reserve.
+- An internally reconciled full-size preview estimate: exact base size,
+  positive estimated average price at or below the selected limit,
+  exact size × price + fee = total, no warnings/errors, fee at most
+  the modeled 100 bps of worst-limit notional. Rounded, missing or
+  ambiguous estimates refuse. This conservative contract is not a
+  guarantee of full fills or realized fees.
+- Independently recollect product, scope, USD availability and quote
+  after preview. Require unchanged bid and ask, limit, quantity,
+  and reserve with newer quote timestamps. Depth may change.
+  No silent repricing, automatic retry, approval or reservation.
+- Per-call and overall time guards. The wall/monotonic interval is
+  checked in the live diagnostic process; replay checks retained wall
+  timestamps. Collection is sequential and cannot prove atomicity.
+- Strict create-new private JSON diagnostic, synchronized file and
+  directory, content digest and full semantic replay. A partial or
+  conflicting file refuses. The retained fields are typed observations,
+  not the raw venue response or a signature; self-consistent fabricated
+  inputs are not authenticated by replay.
+
+Offline acceptance on any development host:
+
+    bash scripts/ioc_preview_diagnostic_demo.sh
+
+Individual fixture and separate-process replay (use a fresh path):
+
+    cargo run --offline --locked -p pauli-intent --example ioc_preview_diagnostic -- --offline 50 2 47000 /tmp/new-ioc-preview.json
+    cargo run --offline --locked -p pauli-intent --example ioc_preview_diagnostic -- --verify /tmp/new-ioc-preview.json
+
+An optional authenticated View-only diagnostic requires
+`--view-only EXPECTED_PORTFOLIO BUDGET SLIPPAGE_BPS CEILING NEW_PATH`,
+the View-only `.env_dev`, current operator-supplied ceiling, and a
+private output directory. It refuses changed market observations.
+Only run it deliberately; the offline checker never opens credentials
+or contacts the venue. No live IOC submission capability or authority
+is added. Retained diagnostic evidence is not a risk approval.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.

@@ -3,7 +3,7 @@
 use super::{OrderPreview, ReadOnlyClient, failure, valid_portfolio_id};
 use crate::CoinbaseError;
 use pauli_core::instrument::InstrumentSpec;
-use pauli_core::{NewOrder, OrderKind, Side, TimeInForce};
+use pauli_core::{NewOrder, OrderKind, PriceTicks, Quantity, Side, TimeInForce};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -14,7 +14,7 @@ pub struct IocPayload {
     request: Request,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Request {
     product_id: &'static str,
     side: &'static str,
@@ -22,12 +22,12 @@ struct Request {
     order_configuration: Configuration,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Configuration {
     sor_limit_ioc: Limit,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Limit {
     base_size: String,
     limit_price: String,
@@ -81,7 +81,40 @@ impl IocPayload {
     }
 }
 
-#[derive(Deserialize)]
+/// A preview-only request: no order ID, submission conversion or deserialization.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct IocPreviewRequest(Request);
+
+impl IocPreviewRequest {
+    pub fn new(
+        spec: &InstrumentSpec,
+        quantity: Quantity,
+        price: PriceTicks,
+        portfolio: &str,
+    ) -> Result<Self, CoinbaseError> {
+        if spec.id().as_str() != "CRYPTO:SPOT:BTC:USD"
+            || spec.destination_symbol() != "BTC-USD"
+            || quantity.lots() < spec.minimum_quantity().lots()
+            || !valid_portfolio_id(portfolio)
+        {
+            return Err(failure("expected scoped BTC-USD IOC buy preview"));
+        }
+        Ok(Self(Request {
+            product_id: "BTC-USD",
+            side: "BUY",
+            retail_portfolio_id: portfolio.to_owned(),
+            order_configuration: Configuration {
+                sor_limit_ioc: Limit {
+                    base_size: spec.format_quantity(quantity),
+                    limit_price: spec.format_price(price),
+                },
+            },
+        }))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct IocResponse {
     #[serde(flatten)]
     pub preview: OrderPreview,
@@ -115,6 +148,13 @@ pub(super) fn decimal_text<'de, T: serde::Deserializer<'de>>(
 }
 
 impl ReadOnlyClient {
+    pub fn preview_ioc_buy(
+        &self,
+        request: &IocPreviewRequest,
+    ) -> Result<IocResponse, CoinbaseError> {
+        self.post_preview(&request.0.retail_portfolio_id, request)
+    }
+
     pub fn preview_ioc(&self, order: &IocPayload) -> Result<IocResponse, CoinbaseError> {
         self.post_preview(order.portfolio_id(), order.preview_body())
     }

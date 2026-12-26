@@ -110,6 +110,11 @@ printf '\n=== Configurable marketable IOC policy regression ===\n'
 
 bash scripts/ioc_policy_demo.sh
 
+printf '\n=== Configurable IOC preview diagnostic regression ===\n'
+
+cargo test --offline --locked -p pauli-intent --example ioc_preview_diagnostic
+bash scripts/ioc_preview_diagnostic_demo.sh
+
 printf '\n=== IOC preview regression ===\n'
 
 cargo test \
