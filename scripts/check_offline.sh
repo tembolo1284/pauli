@@ -146,6 +146,10 @@ cargo clippy \
     --all-targets \
     -- -D warnings
 
+printf '\n=== Durable IOC risk binding (fixture only) ===\n'
+
+bash scripts/ioc_risk_binding_demo.sh
+
 printf '\n=== Preview-bound risk authorization (fixture only) ===\n'
 
 bash scripts/preview_authorization_demo.sh

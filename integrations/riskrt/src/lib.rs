@@ -2,6 +2,7 @@
 //!
 //! Neither this crate nor its recovery report grants live authority.
 
+pub mod ioc_binding;
 pub mod policy_binding;
 pub mod preview_authorization;
 

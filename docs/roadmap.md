@@ -688,6 +688,44 @@ cargo run --offline --locked -p pauli-intent --example ioc_policy -- \
 bash scripts/ioc_policy_demo.sh
 ```
 
+### Part 7C Batch 2 — Durable fixture IOC risk binding
+
+A dedicated riskrt durable adapter now accepts a BTC-USD buy limit IOC
+only under the reserved fictional portfolio
+`33333333-3333-3333-3333-333333333333`. Existing post-only GTC
+normalization and preparation still reject IOC. No IOC preparation,
+payload, risk approval token or live transmission path is added.
+
+The Pauli binding retains the original typed snapshot, selected plan,
+logical proposal and leg, market policy, deadline and deterministic order
+and approval IDs. The IDs are stable for the same logical proposal and leg
+even if price controls change; the intent fingerprint changes when the
+bound controls or snapshot change. Rebuild the same inputs to inspect
+the journal after restart. One exclusive synthetic journal and portfolio
+lease are required; separate journals are not distributed deduplication.
+
+Riskrt independently assesses the normalized limit order and reserves
+USD. Pauli checks the rounded notional and full modeled fee reserve
+against the plan before mutating the journal. Consumption requires an
+unexpired approval, unchanged risk policy and risk snapshot, and a
+strictly newer market observation. A changed bid or ask refuses
+consumption even when a ceiling would preserve the selected limit.
+Displayed depth may change; no fill is inferred.
+
+Riskrt commits consumption exactly once and keeps the hold active.
+The final fresh market observation is checked in-process, not written
+into the risk journal. The returned receipt is not authenticated
+evidence of submission, settlement or terminal outcome. No actual
+orders, postings or releases occur. Production IOC authorization,
+fee evidence, authenticated provenance and terminal reconciliation
+remain separate later milestones.
+
+Run `bash scripts/ioc_risk_binding_demo.sh` with the sibling
+riskrt repository containing the fixture IOC adapter. The demo uses
+fresh temporary journal roots; each action is a separate process.
+It verifies byte-identical recovery receipts and unchanged journal
+bytes for changed-control and duplicate-consumption refusals.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
