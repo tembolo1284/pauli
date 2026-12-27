@@ -1,19 +1,25 @@
 //! View-only account observation for a desk display.
 //!
-//! live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS]
-//! fixture SNAPSHOT_DIR
+//! live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS] [--marks PRODUCTS]
+//! fixture SNAPSHOT_DIR [--marks]
 //! verify JSON_FILE
 //!
 //! The live action reads balances with a View-only key and publishes the
 //! latest observation for a display to read. It requests no preview,
 //! submission, cancellation or transfer, and takes no portfolio lease.
 //!
-//! The file is replaced on every observation. It is a display aid, not
+//! With `--marks BTC-USD,ETH-USD` it also publishes the public top of book
+//! for those products as a second file. That read uses no key.
+//!
+//! Each file is replaced on every observation. It is a display aid, not
 //! evidence, not a reservation and not permission to trade.
 
 #[allow(dead_code)]
 #[path = "pilot_wallet_support/amount.rs"]
 mod amount;
+
+#[path = "desk_observation_support/marks.rs"]
+mod marks;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -206,8 +212,12 @@ fn body(
 }
 
 fn envelope(body: Value) -> Result<Value> {
+    envelope_as(SCHEMA, body)
+}
+
+fn envelope_as(schema: &str, body: Value) -> Result<Value> {
     Ok(json!({
-        "schema": SCHEMA,
+        "schema": schema,
         "body_sha256": hash(&body)?,
         "body": body,
     }))
@@ -416,6 +426,15 @@ fn publish(directory: &Path, document: &Value) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn publish_marks(directory: &Path, document: &Value) -> Result<PathBuf> {
+    marks::check(document)?;
+
+    let path = directory.join(marks::OUTPUT);
+    replace(&path, &pretty(document)?)?;
+
+    Ok(path)
+}
+
 /// Refuse a credential file that other users can read, before opening it.
 fn check_credentials(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
@@ -513,7 +532,31 @@ fn summary(document: &Value) -> String {
     )
 }
 
-fn live(credentials: &Path, directory: &Path, watch: Option<u64>) -> Result<()> {
+/// Read and publish marks. A failure here is reported and never stops the
+/// balance observation.
+fn mark(directory: &Path, products: &[String]) {
+    let published = marks::observe(products).and_then(|document| {
+        let path = publish_marks(directory, &document)?;
+        Ok((document, path))
+    });
+
+    match published {
+        Ok((document, path)) => println!(
+            "{} {}: {}",
+            now_millis().unwrap_or_default(),
+            path.display(),
+            marks::summary(&document)
+        ),
+        Err(error) => eprintln!("marks failed, previous file left in place: {error}"),
+    }
+}
+
+fn live(
+    credentials: &Path,
+    directory: &Path,
+    watch: Option<u64>,
+    products: &[String],
+) -> Result<()> {
     check_credentials(credentials)?;
     prepare(directory, Environment::Live)?;
 
@@ -543,6 +586,10 @@ fn live(credentials: &Path, directory: &Path, watch: Option<u64>) -> Result<()> 
             }
         }
 
+        if !products.is_empty() {
+            mark(directory, products);
+        }
+
         let Some(seconds) = watch else {
             return Ok(());
         };
@@ -551,41 +598,79 @@ fn live(credentials: &Path, directory: &Path, watch: Option<u64>) -> Result<()> 
     }
 }
 
+/// Options of the live action: `--watch SECONDS` and `--marks PRODUCTS`,
+/// each at most once and in either order.
+fn live_options(rest: &[String]) -> Result<(Option<u64>, Vec<String>)> {
+    let mut watch = None;
+    let mut products = None;
+    let mut rest = rest.iter();
+
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or("option is missing its value")?;
+
+        match flag.as_str() {
+            "--watch" if watch.is_none() => {
+                let seconds: u64 = value.parse()?;
+
+                if seconds < MIN_WATCH_SECONDS {
+                    return Err("--watch must be at least 10 seconds".into());
+                }
+
+                watch = Some(seconds);
+            }
+            "--marks" if products.is_none() => products = Some(marks::products(value)?),
+            _ => return Err("expected optional --watch SECONDS and --marks PRODUCTS".into()),
+        }
+    }
+
+    Ok((watch, products.unwrap_or_default()))
+}
+
 fn run(args: &[String]) -> Result<()> {
     match args {
         [action, file] if action == "verify" => {
             let document = read_document(Path::new(file))?;
-            check(&document)?;
-            println!("Observation verified: {}", summary(&document));
+
+            if document["schema"] == marks::SCHEMA {
+                marks::check(&document)?;
+                println!("Marks verified: {}", marks::summary(&document));
+            } else {
+                check(&document)?;
+                println!("Observation verified: {}", summary(&document));
+            }
         }
-        [action, directory] if action == "fixture" => {
+        [action, directory, rest @ ..] if action == "fixture" => {
+            let with_marks = match rest {
+                [] => false,
+                [flag] if flag == "--marks" => true,
+                _ => return Err("expected optional --marks".into()),
+            };
+
             let directory = Path::new(directory);
             prepare(directory, Environment::Fixture)?;
             let document = fixture_document()?;
             let path = publish(directory, &document)?;
             println!("Fictional observation written: {}", path.display());
+
+            if with_marks {
+                let path = publish_marks(directory, &marks::fixture_document()?)?;
+                println!("Fictional marks written: {}", path.display());
+            }
         }
         [action, credentials, directory, rest @ ..] if action == "live" => {
-            let watch = match rest {
-                [] => None,
-                [flag, seconds] if flag == "--watch" => {
-                    let seconds: u64 = seconds.parse()?;
+            let (watch, products) = live_options(rest)?;
 
-                    if seconds < MIN_WATCH_SECONDS {
-                        return Err("--watch must be at least 10 seconds".into());
-                    }
-
-                    Some(seconds)
-                }
-                _ => return Err("expected optional --watch SECONDS".into()),
-            };
-
-            live(Path::new(credentials), Path::new(directory), watch)?;
+            live(
+                Path::new(credentials),
+                Path::new(directory),
+                watch,
+                &products,
+            )?;
         }
         _ => {
             return Err(
-                "expected live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS], \
-                 fixture SNAPSHOT_DIR or verify JSON_FILE"
+                "expected live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS] [--marks PRODUCTS], \
+                 fixture SNAPSHOT_DIR [--marks] or verify JSON_FILE"
                     .into(),
             );
         }
@@ -815,11 +900,13 @@ mod tests {
         fs::set_permissions(&credentials, fs::Permissions::from_mode(0o644)).unwrap();
         let snapshot = directory.join("snapshot");
 
-        let error = live(&credentials, &snapshot, None).unwrap_err().to_string();
+        let error = live(&credentials, &snapshot, None, &[])
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("permissions"), "{error}");
         assert!(!snapshot.exists());
 
-        let missing = live(&directory.join("absent.env"), &snapshot, None);
+        let missing = live(&directory.join("absent.env"), &snapshot, None, &[]);
         assert!(missing.is_err());
         assert!(!snapshot.exists());
 
@@ -837,5 +924,66 @@ mod tests {
         assert!(run(&["live", "a", "b", "--watch"]).is_err());
         assert!(run(&["live", "a", "b", "--forever", "60"]).is_err());
         assert!(run(&["submit", "a", "b"]).is_err());
+        assert!(run(&["fixture", "a", "--marks", "BTC-USD"]).is_err());
+        assert!(run(&["fixture", "a", "--watch"]).is_err());
+    }
+
+    #[test]
+    fn live_options_are_strict_and_take_either_order() {
+        let options = |args: &[&str]| {
+            live_options(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+        };
+
+        assert_eq!(options(&[]).unwrap(), (None, vec![]));
+        assert_eq!(options(&["--watch", "15"]).unwrap(), (Some(15), vec![]));
+        assert_eq!(
+            options(&["--marks", "ETH-USD,BTC-USD"]).unwrap(),
+            (None, vec!["BTC-USD".to_owned(), "ETH-USD".to_owned()])
+        );
+        assert_eq!(
+            options(&["--marks", "SOL-USD", "--watch", "30"]).unwrap(),
+            (Some(30), vec!["SOL-USD".to_owned()])
+        );
+        assert_eq!(
+            options(&["--watch", "30", "--marks", "SOL-USD"]).unwrap(),
+            (Some(30), vec!["SOL-USD".to_owned()])
+        );
+
+        assert!(options(&["--watch", "9"]).is_err());
+        assert!(options(&["--watch"]).is_err());
+        assert!(options(&["--marks"]).is_err());
+        assert!(options(&["--marks", "btc-usd"]).is_err());
+        assert!(options(&["--marks", "BTC-EUR"]).is_err());
+        assert!(options(&["--watch", "15", "--watch", "15"]).is_err());
+        assert!(options(&["--marks", "BTC-USD", "--marks", "ETH-USD"]).is_err());
+        assert!(options(&["--forever", "60"]).is_err());
+    }
+
+    #[test]
+    fn fixture_marks_are_written_only_when_asked_and_verify_by_schema() {
+        let directory = scratch("fixture-marks");
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+
+        run(&["fixture".to_owned(), text(&directory)]).unwrap();
+        assert_eq!(fs::read_dir(directory.join("pauli")).unwrap().count(), 1);
+
+        run(&["fixture".to_owned(), text(&directory), "--marks".to_owned()]).unwrap();
+        assert_eq!(fs::read_dir(directory.join("pauli")).unwrap().count(), 2);
+        assert_eq!(
+            fs::read_to_string(directory.join(MARKER_FILE)).unwrap(),
+            "ferrumdesk-snapshot-v1 paper\n"
+        );
+
+        let marks_file = directory.join(marks::OUTPUT);
+        let balances_file = directory.join(OUTPUT);
+        marks::check(&read_document(&marks_file).unwrap()).unwrap();
+        run(&["verify".to_owned(), text(&marks_file)]).unwrap();
+        run(&["verify".to_owned(), text(&balances_file)]).unwrap();
+
+        // Neither checker accepts the other kind of document.
+        assert!(check(&read_document(&marks_file).unwrap()).is_err());
+        assert!(marks::check(&read_document(&balances_file).unwrap()).is_err());
+
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

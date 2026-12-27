@@ -28,7 +28,8 @@ From the repository root:
         live .env_dev "$HOME/desk-snapshots/live" --watch 15
 
 `--watch` repeats the observation and must be at least 10
-seconds. Without it one observation is taken.
+seconds. Without it one observation is taken. `--marks` is
+described in section 7.
 
 The credential file must be a regular file with permissions
 400 or 600. It is checked before it is opened.
@@ -132,3 +133,51 @@ their SHA-256 hashes do.
 The tests contact no venue and load no credentials. The live
 action is covered only up to its refusal of an unsafe
 credential file.
+
+## 7. Marks
+
+Marks are optional and off by default. Add a product list to
+the live action to publish them:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        live .env_dev "$HOME/desk-snapshots/live" --watch 15 \
+        --marks BTC-USD,ETH-USD,SOL-USD
+
+Each product must be quoted in USD. At most 16 are accepted.
+
+The read is the venue's public top of book. It uses no key and
+reads no account. It is a second file,
+`pauli/coinbase-marks.json`, replaced on every observation
+like the balances file.
+
+The envelope has the schema identifier `pauli.desk-marks.v1`.
+The body contains the environment, venue, source, quote
+currency, observation start and end, mark rows, unavailable
+products, and `accounting_posted` and `trading_authorized`,
+both false.
+
+Each mark row contains the product, the bid and ask as the
+venue's decimal text, the venue's book time, and the local
+request and receipt times, all in Unix milliseconds. Sizes are
+not published.
+
+A product whose book cannot be read, is crossed, or has an
+invalid price or clock is listed as unavailable with a reason.
+It does not hide the other products. A failed marks read is
+reported and never stops the balance observation.
+
+A mark is a reference price for display and risk inputs. It is
+not an execution price. Which of the three clocks decides
+freshness is the reader's decision, not Pauli's.
+
+Turn marks on only when the display reads them. A ferrumdesk
+that does not know this file lists it as unreadable.
+
+The fictional fixture adds marks on request:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        fixture /tmp/desk-fixture --marks
