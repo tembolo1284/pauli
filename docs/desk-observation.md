@@ -1,0 +1,130 @@
+# Desk Observation
+
+A view-only account observation that a display such as
+ferrumdesk can read.
+
+It is a display aid. It is not evidence, not a reservation,
+not an accounting posting and not permission to trade.
+
+## 1. Authority
+
+The live action uses the existing `ReadOnlyClient` and its
+`collect_snapshot` read. It requests key permissions, public
+product rules and account balances.
+
+A key with Trade or Transfer permission is refused.
+
+No preview, submission, cancellation or transfer is
+requested. No claim, approval or portfolio lease is created
+or read.
+
+## 2. Interface
+
+From the repository root:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        live .env_dev "$HOME/desk-snapshots/live" --watch 15
+
+`--watch` repeats the observation and must be at least 10
+seconds. Without it one observation is taken.
+
+The credential file must be a regular file with permissions
+400 or 600. It is checked before it is opened.
+
+Offline actions need no credentials and no network:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        fixture /tmp/desk-fixture
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        verify /tmp/desk-fixture/pauli/coinbase-accounts.json
+
+The fixture is fictional. It is not Coinbase data.
+
+## 3. Snapshot Directory
+
+The tool writes two files:
+
+| Path | Contents |
+|------|----------|
+| `DESK_SNAPSHOT` | `ferrumdesk-snapshot-v1 live`, or `paper` for the fixture |
+| `pauli/coinbase-accounts.json` | The latest observation |
+
+The directory must be new, empty, or already marked for the
+same environment. A fixture directory can never become a live
+one. Keep it outside the repository, or under an ignored
+path.
+
+Directories are created with mode 700 and files with mode
+600.
+
+The observation file is replaced on every observation. It is
+written beside its destination, synchronized and renamed, so
+a reader never sees a partial file. This is deliberate and is
+the one place Pauli replaces a file. Claims, checkpoints and
+exports are never replaced.
+
+On a failed observation the previous file is left in place
+and grows stale. In watch mode the tool stops after five
+consecutive failures.
+
+## 4. Schema Version 1
+
+The envelope contains the schema identifier
+`pauli.desk-observation.v1`, a SHA-256 of the body, and the
+body. The hash covers compact sorted-key JSON, as in the
+execution export.
+
+The body contains:
+
+- `environment`: `live` or `fixture`.
+- Venue and key scope.
+- Portfolio hash.
+- Observation start and end in Unix milliseconds.
+- Account counts: observed, zero balance, inactive.
+- Unreadable accounts, each with a reason.
+- The cash currency, currently USD.
+- Cash rows and position rows.
+- `accounting_posted` and `trading_authorized`, both false.
+
+Each row contains the currency, an account hash, and the
+available, held and total amounts.
+
+Available and held are the venue's decimal text, unchanged.
+Total is their exact sum at 18 decimal places. No
+floating-point numbers occur.
+
+Accounts with a zero total and inactive accounts are counted
+but not listed. An account that is not ready, or whose
+amounts are not plain decimals of at most 18 places, is
+listed as unreadable. It does not hide the other rows.
+
+Raw account and portfolio identifiers never appear. Only
+their SHA-256 hashes do.
+
+## 5. What It Does Not Establish
+
+- Open orders or fills. Those remain with claims,
+  checkpoints and the execution export.
+- Prices, values or P&L.
+- That the balances are still current. The observation is
+  sequential, not atomic, and ages from its end time.
+- Provenance. The checksum detects corruption, not an
+  attacker able to rewrite the file.
+- Any riskrt reservation or approval.
+
+## 6. Offline Verification
+
+    cargo test --offline --locked \
+        -p pauli-submit \
+        --example desk_observation
+
+The tests contact no venue and load no credentials. The live
+action is covered only up to its refusal of an unsafe
+credential file.
