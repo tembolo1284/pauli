@@ -153,19 +153,21 @@ fn body(
             continue;
         }
 
-        let reason = if !account.ready {
-            Some("account is not ready")
-        } else if account.available_balance.currency != account.currency
+        let amounts = if account.available_balance.currency != account.currency
             || account.hold.currency != account.currency
         {
-            Some("balance currency differs from account currency")
+            Err("balance currency differs from account currency".to_owned())
         } else {
-            None
+            row(account).map_err(|error| error.to_string())
         };
 
-        let entry = match reason {
-            Some(reason) => Err(reason.to_owned()),
-            None => row(account).map_err(|error| error.to_string()),
+        // The venue lists wallets it has not made ready for use. One that
+        // reads as empty is counted with the other empty wallets. One that
+        // holds anything, or cannot be read, is reported and never shown.
+        let entry = match amounts {
+            Ok(None) => Ok(None),
+            _ if !account.ready => Err("account is not ready".to_owned()),
+            other => other,
         };
 
         match entry {
@@ -678,6 +680,51 @@ mod tests {
         assert_eq!(unreadable[1]["reason"], "account is not ready");
 
         check(&envelope(body).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn not_ready_wallet_is_counted_when_empty_and_reported_when_it_holds_anything() {
+        let observe = |accounts: &[ScopedAccount]| {
+            let body = body(Environment::Live, FIXTURE_PORTFOLIO, accounts, 10, 20).unwrap();
+            check(&envelope(body.clone()).unwrap()).unwrap();
+            body
+        };
+
+        // The empty SOL wallet stays one of the empty wallets.
+        let mut accounts = fixture_accounts().unwrap();
+        accounts[3].ready = false;
+        let empty = observe(&accounts);
+        assert_eq!(empty["unreadable_accounts"], json!([]));
+        assert_eq!(empty["zero_balance_accounts"], 1);
+        assert_eq!(empty["positions"].as_array().unwrap().len(), 2);
+
+        // A not-ready wallet that holds something is reported, never shown.
+        accounts[1].ready = false;
+        let held = observe(&accounts);
+        let unreadable = held["unreadable_accounts"].as_array().unwrap();
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(unreadable[0]["currency"], "BTC");
+        assert_eq!(unreadable[0]["reason"], "account is not ready");
+        assert_eq!(held["positions"].as_array().unwrap().len(), 1);
+        assert_eq!(held["positions"][0]["currency"], "ETH");
+
+        // One whose amounts cannot be read is reported as not ready too.
+        accounts[3].hold.value = "-1".into();
+        let unread = observe(&accounts);
+        let unreadable = unread["unreadable_accounts"].as_array().unwrap();
+        assert_eq!(unreadable.len(), 2);
+        assert_eq!(unreadable[1]["currency"], "SOL");
+        assert_eq!(unreadable[1]["reason"], "account is not ready");
+        assert_eq!(unread["zero_balance_accounts"], 0);
+
+        // A ready wallet keeps the specific reason.
+        let mut accounts = fixture_accounts().unwrap();
+        accounts[3].hold.currency = "USD".into();
+        let mismatch = observe(&accounts);
+        assert_eq!(
+            mismatch["unreadable_accounts"][0]["reason"],
+            "balance currency differs from account currency"
+        );
     }
 
     #[test]

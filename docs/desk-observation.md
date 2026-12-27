@@ -101,9 +101,13 @@ Total is their exact sum at 18 decimal places. No
 floating-point numbers occur.
 
 Accounts with a zero total and inactive accounts are counted
-but not listed. An account that is not ready, or whose
-amounts are not plain decimals of at most 18 places, is
-listed as unreadable. It does not hide the other rows.
+but not listed. That includes an account the venue marks not
+ready, as long as it reads as empty.
+
+An account is listed as unreadable when its amounts are not
+plain decimals of at most 18 places, or when it is not ready
+and holds anything. Its balance is never shown. It does not
+hide the other rows.
 
 Raw account and portfolio identifiers never appear. Only
 their SHA-256 hashes do.
