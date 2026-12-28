@@ -89,6 +89,17 @@ impl ExactDecimal {
         Self::new(sum, scale)
     }
 
+    /// Exact nonnegative difference; a deficit is an error, not zero.
+    pub fn checked_sub(self, other: Self) -> Result<Self, IntentError> {
+        let scale = self.scale.max(other.scale);
+        let left = align(self.coefficient, scale - self.scale)?;
+        let right = align(other.coefficient, scale - other.scale)?;
+        let difference = left
+            .checked_sub(right)
+            .ok_or_else(|| failure("negative decimal difference"))?;
+        Self::new(difference, scale)
+    }
+
     pub fn checked_mul(self, other: Self) -> Result<Self, IntentError> {
         let coefficient = self
             .coefficient

@@ -1,6 +1,7 @@
 //! Offline-only fixture sell binding. One active hold per synthetic portfolio.
 //! No transport, prepared order, live authority, posting or release.
 mod proposal;
+pub mod simulation;
 pub use proposal::{SellProposal, SellProposalInputs};
 pub use riskrt_pauli::durable::sell_fixture::SELL_FIXTURE_PORTFOLIO;
 

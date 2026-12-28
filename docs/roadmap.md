@@ -978,3 +978,34 @@ the existing View-only key; do not invoke during automated validation.
 Capture files contain private portfolio and account observations; keep
 them private. SHA-256 and recomputation establish local integrity only,
 not authenticated provenance, risk approval, reservation or execution.
+
+### Part 7D Batch 4 — Durable synthetic spot sell settlement
+
+Fixture-only BTC-USD passive GTC and marketable-limit IOC execution
+uses the existing inventory reservation and single-use consumption.
+Each scenario retains a claim, a durable send-start marker, an
+independent fictional report, a Pauli lifecycle journal and a completion
+receipt. Recovery requires the exact report and journal prefix; a
+consumed approval with no marker or a marker with no report remains
+unresolved. Duplicate execution, altered evidence and divergent journals
+are refused. No venue transport is present.
+
+Full, partial and zero fills enforce the sell limit and a fictional USD
+commission of 50 bps within the modeled 100 bp fee envelope. A passive
+order models subsequent takers at its resting price and explicitly
+requests and confirms cancellation of any remainder. IOC uses fictional
+arrival bids and confirms cancellation of unfilled lots. No live venue
+liquidity or fee rate is inferred. Exact decimal subtraction checks
+gross = commission + net and conservation of settled, available and
+reserved BTC, including sub-lot inventory dust.
+
+The modeled cash credit is net USD proceeds, **not** an actual wallet
+balance. Modeled terminal inventory accounting returns only the
+unfilled quantity to free inventory; the durable riskrt inventory
+reservation remains consumed and held in full. No actual posting,
+reservation release, authenticated preview, submission or cancellation
+is performed. The next admission step must bind immutable, retained
+sell preview evidence to this fixture workflow before consumption.
+
+Run `bash scripts/sell_simulation_demo.sh` for six scenarios, independent
+process recovery, identical receipts and unchanged journals on retries.
