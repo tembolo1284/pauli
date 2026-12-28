@@ -65,6 +65,16 @@ impl ExactDecimal {
         )
     }
 
+    /// Whole increments available in a nonnegative exact quantity.
+    /// Dust is rounded down, never made available as an extra lot.
+    pub fn floor_units(self, increment: DecimalIncrement) -> Result<u64, IntentError> {
+        let scale = self.scale.max(increment.scale());
+        let numerator = align(self.coefficient, scale - self.scale)?;
+        let denominator = align(u128::from(increment.atoms()), scale - increment.scale())?;
+        u64::try_from(numerator / denominator)
+            .map_err(|_| failure("whole increment count exceeds u64"))
+    }
+
     pub fn is_zero(self) -> bool {
         self.coefficient == 0
     }

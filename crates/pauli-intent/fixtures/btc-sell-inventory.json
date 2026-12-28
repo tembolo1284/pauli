@@ -1,0 +1,8 @@
+{
+  "product_id": "BTC-USD",
+  "base_currency": "BTC",
+  "observed_at_ms": 1150,
+  "complete_and_idle": true,
+  "settled_base": "0.002",
+  "available_base": "0.001500009"
+}

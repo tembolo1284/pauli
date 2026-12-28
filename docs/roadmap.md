@@ -843,6 +843,33 @@ Run `bash scripts/ioc_preview_admission_demo.sh` for full, partial, zero
 and unresolved synthetic attempts and separate-process replay. No new
 live IOC capability, cancellation authority or credential access is added.
 
+### Part 7D Batch 1 — Offline BTC-USD spot sell planning
+
+A sell is an explicit base quantity, not a reuse of the buy cash budget.
+The caller supplies a fictional complete-and-idle settled/available inventory
+observation with matching currency and product, within the market age limit.
+Available inventory may not exceed settled inventory; dust rounds down only
+for available lots. Requested size must already be aligned to whole lots.
+Oversells, stale observations, and unmet venue minimums are refused.
+
+- Passive: join the ask or add a ceiling-rounded offset of 1–50 bps
+  (at least 10 ticks for a positive offset). A selected price below the
+  explicit tick-aligned minimum price is refused, not silently moved.
+- IOC: select the bid or a downward collar, rounded up so the limit never
+  falls below the requested 0–50 bp price protection. A stricter hard
+  floor may constrain the limit; a floor above the bid refuses the plan.
+- The report gives exact limit notional and modeled 100 bp fee deduction
+  and net proceeds assuming a full fill at the limit. Neither the fee
+  estimate nor the proceeds are an authenticated venue guarantee.
+- Inventory is caller-supplied and cannot establish actual sellable
+  balances or reserve lots. Dedicated durable riskrt sell binding and
+  settlement, View-only sell preview, and supervised live admission are
+  later milestones. No short, margin or live sell capability is added.
+- Existing buy policies and the legacy supervised cap are unchanged.
+
+Run `bash scripts/sell_policy_demo.sh` for exact offline fixtures and
+negative cases. The checker runs it automatically.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
