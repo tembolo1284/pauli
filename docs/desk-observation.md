@@ -72,8 +72,16 @@ the one place Pauli replaces a file. Claims, checkpoints and
 exports are never replaced.
 
 On a failed observation the previous file is left in place
-and grows stale. In watch mode the tool stops after five
-consecutive failures.
+and grows stale. A single observation then exits with an
+error.
+
+A watch does not stop. It prints each failure with its time,
+its count in a row and the reason, and tries again. After
+five failures in a row it waits at least 60 seconds between
+attempts. The first success prints a recovery line and the
+watch returns to its interval. A closed laptop, a network
+drop or a venue outage therefore ends in a stale display,
+not in a stopped watcher.
 
 ## 4. Schema Version 1
 

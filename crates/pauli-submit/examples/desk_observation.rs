@@ -11,6 +11,9 @@
 //! With `--marks BTC-USD,ETH-USD` it also publishes the public top of book
 //! for those products as a second file. That read uses no key.
 //!
+//! A watch does not stop when an observation fails. It reports the failure,
+//! leaves the previous file in place and tries again.
+//!
 //! Each file is replaced on every observation. It is a display aid, not
 //! evidence, not a reservation and not permission to trade.
 
@@ -47,7 +50,10 @@ const OUTPUT: &str = "pauli/coinbase-accounts.json";
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_COLLECTION: Duration = Duration::from_secs(15);
 const MIN_WATCH_SECONDS: u64 = 10;
-const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+/// A watch never gives up. After this many failures in a row it waits
+/// longer between attempts, until one succeeds.
+const FAILURES_BEFORE_BACKOFF: u32 = 5;
+const BACKOFF_SECONDS: u64 = 60;
 
 /// Fictional values for the offline fixture. Nothing here is Coinbase data.
 const FIXTURE_PORTFOLIO: &str = "00000000-0000-4000-8000-000000000001";
@@ -568,6 +574,12 @@ fn live(
             Ok((document, path))
         }) {
             Ok((document, path)) => {
+                if failures > 0 {
+                    println!(
+                        "{} recovered after {failures} failed observations",
+                        now_millis()?
+                    );
+                }
                 failures = 0;
                 println!(
                     "{} {}: {}",
@@ -578,10 +590,16 @@ fn live(
             }
             Err(error) => {
                 failures += 1;
-                eprintln!("observation failed, previous file left in place: {error}");
+                eprintln!(
+                    "{} observation failed ({failures} in a row), previous file left in place: {error}",
+                    now_millis().unwrap_or_default()
+                );
 
-                if watch.is_none() || failures >= MAX_CONSECUTIVE_FAILURES {
-                    return Err("stopping after failed observation".into());
+                // One observation was asked for and it failed. A watch
+                // keeps going: an outage ends, and the display reports the
+                // old file as stale until it does.
+                if watch.is_none() {
+                    return Err("observation failed".into());
                 }
             }
         }
@@ -594,7 +612,16 @@ fn live(
             return Ok(());
         };
 
-        std::thread::sleep(Duration::from_secs(seconds));
+        std::thread::sleep(Duration::from_secs(pause(seconds, failures)));
+    }
+}
+
+/// Seconds to wait before the next observation of a watch.
+fn pause(seconds: u64, failures: u32) -> u64 {
+    if failures >= FAILURES_BEFORE_BACKOFF {
+        seconds.max(BACKOFF_SECONDS)
+    } else {
+        seconds
     }
 }
 
@@ -957,6 +984,21 @@ mod tests {
         assert!(options(&["--watch", "15", "--watch", "15"]).is_err());
         assert!(options(&["--marks", "BTC-USD", "--marks", "ETH-USD"]).is_err());
         assert!(options(&["--forever", "60"]).is_err());
+    }
+
+    #[test]
+    fn a_watch_slows_down_after_repeated_failures_and_never_stops() {
+        // The asked interval holds while things work or fail briefly.
+        for failures in 0..FAILURES_BEFORE_BACKOFF {
+            assert_eq!(pause(15, failures), 15);
+        }
+        // A long outage is retried once a minute, for as long as it lasts.
+        for failures in [FAILURES_BEFORE_BACKOFF, 6, 1_000, u32::MAX] {
+            assert_eq!(pause(15, failures), BACKOFF_SECONDS);
+        }
+        // A slower interval is never made faster.
+        assert_eq!(pause(300, u32::MAX), 300);
+        assert_eq!(pause(BACKOFF_SECONDS, 0), BACKOFF_SECONDS);
     }
 
     #[test]
