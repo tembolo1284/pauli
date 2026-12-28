@@ -18,6 +18,7 @@ pub mod preflight;
 pub mod preparation;
 pub mod preview_intent;
 pub mod sell_preview;
+pub mod spot_contract;
 
 use std::error::Error;
 use std::fmt;

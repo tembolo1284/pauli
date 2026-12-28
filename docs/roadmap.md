@@ -1044,3 +1044,30 @@ This completes the planned offline Part 7D series. Part 8A next
 generalizes the spot product contracts for ETH-USD, preserving BTC
 behavior, fixed-point grids and existing evidence. SOL-USD and
 derivative venue/contract onboarding remain separate milestones.
+
+### Part 8A Batch 1 — Canonical offline spot product contracts
+
+Recognize BTC-USD, ETH-USD, SOL-USD, ADA-USD, XRP-USD and LINK-USD
+without treating recognition as execution eligibility. Only BTC and ETH
+are admitted to the new offline product observation contract. Canonical
+SPOT identity, base/quote currencies, online status, positive decimal
+increments and minima, exact tick prices, whole displayed lots and
+book freshness/spread are checked. Minimum base quantity is rounded
+up to a whole lot. Public IOC restrictions and changes in the retained
+contract are refused rather than silently reinterpreting quantities.
+Authenticated flags, account scope and maximum order bounds are still
+required by the later preview/preflight work; public metadata alone is
+not sufficient.
+
+The ETH fixture deliberately uses fictional non-unit increments and
+a nonaligned minimum to exercise general fixed-point arithmetic.
+These are not current venue specifications. No existing BTC planning,
+preview, risk binding, journal identity or live submission behavior
+changes. ETH planning and execution remain disabled in the existing
+paths. Next: product-scoped offline passive and IOC buy/sell planners;
+then diagnostic and risk binding; then durable replay/acceptance.
+SOL, ADA, XRP and LINK are separate enablement milestones. Derivative
+instruments require their own contract, settlement and risk lifecycle.
+
+Run `bash scripts/spot_contract_demo.sh` for deterministic BTC/ETH
+fixture output and explicit refusal of non-onboarded products or modes.

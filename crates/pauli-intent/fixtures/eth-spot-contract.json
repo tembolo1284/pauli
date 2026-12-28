@@ -1,0 +1,28 @@
+{
+  "product": {
+    "product_id": "ETH-USD",
+    "product_type": "SPOT",
+    "base_currency_id": "ETH",
+    "quote_currency_id": "USD",
+    "base_increment": "0.000002",
+    "price_increment": "0.05",
+    "base_min_size": "0.000003",
+    "quote_min_size": "1.50",
+    "status": "online",
+    "trading_disabled": false,
+    "is_disabled": false,
+    "cancel_only": false,
+    "limit_only": false,
+    "post_only": false
+  },
+  "book": {
+    "product_id": "ETH-USD",
+    "bid_price": "3500.10",
+    "ask_price": "3500.15",
+    "bid_size": "0.003002",
+    "ask_size": "0.000100",
+    "requested_at_ms": 1000,
+    "venue_time_ms": 1050,
+    "received_at_ms": 1100
+  }
+}

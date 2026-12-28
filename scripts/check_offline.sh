@@ -188,6 +188,10 @@ printf '\n=== Preview-bound risk authorization (fixture only) ===\n'
 
 bash scripts/preview_authorization_demo.sh
 
+printf '\n=== Offline spot product contract ===\n'
+
+bash scripts/spot_contract_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \
