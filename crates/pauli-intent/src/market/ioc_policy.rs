@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use super::MarketPolicy;
-use super::ioc::{Snapshot, check_quote_minimum, select_buy};
+use super::ioc::{Selection, Snapshot, check_quote_minimum, select_buy};
 use crate::budget::{FEE_BUFFER_BPS, OfflineBudget};
 use crate::{IntentError, failure};
 
@@ -71,6 +71,16 @@ impl Snapshot {
             return Err(failure("offline IOC slippage must be between 0 and 50 bps"));
         }
         let selected = select_buy(self, now_ms, policy, slippage_bps, ceiling_usd)?;
+        self.offline_from_selection(now_ms, budget, slippage_bps, selected)
+    }
+
+    pub(super) fn offline_from_selection(
+        &self,
+        now_ms: u64,
+        budget: OfflineBudget,
+        slippage_bps: u16,
+        selected: Selection,
+    ) -> Result<OfflineIocBuyPlan, IntentError> {
         let collar_ticks = u64::try_from(selected.collar)
             .map_err(|_| failure("IOC collar exceeds internal tick range"))?;
         let spec = &selected.spec;

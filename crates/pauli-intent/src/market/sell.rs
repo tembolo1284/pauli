@@ -1,7 +1,7 @@
 //! BTC-USD spot SELL planning from caller-supplied offline observations.
 //! No order intent, reservation, approval, credentials or transport escapes.
 
-use pauli_core::{PriceTicks, Side};
+use pauli_core::{PriceTicks, Side, instrument::InstrumentSpec};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -105,6 +105,18 @@ impl Snapshot {
             return Err(failure("BTC-USD does not permit the selected sell policy"));
         }
         let spec = p.instrument_spec().map_err(|e| failure(e.to_string()))?;
+        self.plan_sell_with_spec(spec, inventory, now_ms, policy, controls)
+    }
+
+    pub(super) fn plan_sell_with_spec(
+        &self,
+        spec: InstrumentSpec,
+        inventory: &InventoryObservation,
+        now_ms: u64,
+        policy: MarketPolicy,
+        controls: SellControls<'_>,
+    ) -> Result<OfflineSellPlan, IntentError> {
+        let p = &self.product;
         let (bid, ask) = checked_book(&spec, &self.book, now_ms, policy)?;
         let lot = spec.quantity_increment();
         for size in [&self.book.bid_size, &self.book.ask_size] {

@@ -1,0 +1,8 @@
+{
+  "product_id": "ETH-USD",
+  "base_currency": "ETH",
+  "observed_at_ms": 1150,
+  "complete_and_idle": true,
+  "settled_base": "0.020001",
+  "available_base": "0.010001"
+}

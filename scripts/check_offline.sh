@@ -192,6 +192,10 @@ printf '\n=== Offline spot product contract ===\n'
 
 bash scripts/spot_contract_demo.sh
 
+printf '\n=== Offline product-scoped spot policies ===\n'
+
+bash scripts/spot_policy_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \

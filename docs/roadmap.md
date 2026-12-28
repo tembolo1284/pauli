@@ -1071,3 +1071,34 @@ instruments require their own contract, settlement and risk lifecycle.
 
 Run `bash scripts/spot_contract_demo.sh` for deterministic BTC/ETH
 fixture output and explicit refusal of non-onboarded products or modes.
+
+### Part 8A Batch 2 — Explicit product-scoped offline spot policies
+
+A separate `SpotPlanning` observation requires a retained SpotContract,
+a matching market snapshot at the supplied observation clock, and the
+independent BTC/ETH offline policy allowlist. Validate unchanged economic
+metadata, scope, flags and whole tick/lot book units before planning.
+SOL, ADA, XRP and LINK remain disabled. The existing BTC-only planner
+entry points and their preview/admission callers are unchanged; shared
+internal arithmetic preserves BTC reports byte for byte.
+
+Passive buy selects bid minus the existing rounded-up offset (zero joins
+the bid); passive sell selects ask plus that offset. The same ten-tick
+minimum applies to positive offsets. Refuse prices beyond hard bounds
+without silently repricing. Marketable IOC buys/sells use the ask/bid,
+a directionally rounded slippage collar and tick-aligned ceiling/floor.
+Public post-only or limit-only flags conservatively prohibit IOC.
+
+The offline USD budget includes the modeled 100 bp fee reserve with
+cent rounding and maximal whole lots; the legacy $1 minimum and actual
+observed quote/base minima both apply. Sells use independently supplied,
+fresh, complete, settled and available base inventory; reject wrong
+currency/product, dust-funded extra lots and nonaligned sell sizes.
+Net proceeds are fictional, not wallet credits.
+
+Run `bash scripts/spot_policy_demo.sh` for all eight BTC/ETH side/policy
+combinations and deterministic replay. ETH increments, book and inventory
+are synthetic fixtures, not current venue specifications. Planning
+reports cannot establish authenticated preview, risk approval, holds,
+settlement or execution authority. Next: product-scoped preview and
+risk binding; durable ETH replay follows separately.

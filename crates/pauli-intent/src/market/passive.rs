@@ -104,6 +104,21 @@ impl PassiveSnapshot {
             ));
         }
         let spec = p.instrument_spec().map_err(|e| failure(e.to_string()))?;
+        self.plan_buy_with_spec(spec, now_ms, market_policy, budget, offset_bps, ceiling_usd)
+    }
+
+    // Only the BTC compatibility entry point or a verified SpotPlanning
+    // observation may reach this shared arithmetic.
+    pub(super) fn plan_buy_with_spec(
+        &self,
+        spec: InstrumentSpec,
+        now_ms: u64,
+        market_policy: MarketPolicy,
+        budget: OfflineBudget,
+        offset_bps: u32,
+        ceiling_usd: &str,
+    ) -> Result<OfflineBuyPlan, IntentError> {
+        let p = &self.product;
         let bid = passive_limit(&spec, &self.book, Side::Buy, 0, now_ms, market_policy)?;
         let ask = passive_limit(&spec, &self.book, Side::Sell, 0, now_ms, market_policy)?;
         check_displayed_sizes(&spec, &self.book)?;

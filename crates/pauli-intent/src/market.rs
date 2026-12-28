@@ -153,3 +153,4 @@ pub mod ioc_policy;
 pub mod passive;
 
 pub mod sell;
+pub mod spot_policy;

@@ -88,7 +88,18 @@ pub(super) fn select_buy(
     }
 
     let spec = p.instrument_spec().map_err(|e| failure(e.to_string()))?;
+    select_buy_with_spec(snapshot, spec, now_ms, policy, slippage_bps, ceiling_usd)
+}
 
+// The caller must have checked product eligibility independently.
+pub(super) fn select_buy_with_spec(
+    snapshot: &Snapshot,
+    spec: InstrumentSpec,
+    now_ms: u64,
+    policy: MarketPolicy,
+    slippage_bps: u16,
+    ceiling_usd: &str,
+) -> Result<Selection, IntentError> {
     let (bid, ask) = checked_book(&spec, &snapshot.book, now_ms, policy)?;
 
     let lot = spec.quantity_increment();
