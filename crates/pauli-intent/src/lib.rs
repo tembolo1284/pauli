@@ -17,6 +17,7 @@ pub mod passive_preview;
 pub mod preflight;
 pub mod preparation;
 pub mod preview_intent;
+pub mod sell_preview;
 
 use std::error::Error;
 use std::fmt;

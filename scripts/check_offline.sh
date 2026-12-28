@@ -155,6 +155,11 @@ cargo clippy \
     --all-targets \
     -- -D warnings
 
+printf '\n=== Spot sell preview diagnostic regression ===\n'
+
+cargo test --offline --locked -p pauli-intent --example sell_preview_diagnostic
+bash scripts/sell_preview_diagnostic_demo.sh
+
 printf '\n=== Durable spot sell risk binding (fixture only) ===\n'
 
 bash scripts/sell_risk_binding_demo.sh

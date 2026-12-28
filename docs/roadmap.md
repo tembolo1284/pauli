@@ -946,3 +946,35 @@ Maintain this roadmap and the consolidated execution
 guide rather than introducing separate documents
 for every experimental milestone.
 
+
+
+### Part 7D Batch 3 — View-only spot sell preview diagnostic
+
+BTC-USD passive GTC (post-only) and marketable limit IOC use separate
+preview-only typed payloads through the existing scoped View-only transport.
+No submission conversion, client order ID, order creation or cancellation
+is added. The buy preview and riskrt adapter remain unchanged.
+
+The sell diagnostic requires exactly one active, ready BTC account scoped
+to the expected portfolio. It refuses BTC holds, insufficient available
+lots, wrong grid, stale or changed account/product/book observations and
+price floors that cannot be honored. The observed available balance is
+a diagnostic input, not proof of settled riskrt inventory or an absence
+of all working orders. Collection is sequential, not atomic.
+
+Exact full-size estimates require quote size = base size times estimated
+average price, order total plus commission = quote size, commission at
+most 100 bps, passive at limit and IOC average between sell limit and
+observed bid. This is a conservative proposed SELL response contract,
+not a venue guarantee: Coinbase's public schema does not establish
+sell-specific total semantics. Missing, rounded, partial or ambiguous
+estimates must fail closed pending separate authenticated investigation.
+
+Run `bash scripts/sell_preview_diagnostic_demo.sh` for deterministic
+offline captures, byte-identical independent replays and tamper refusal.
+The `sell_preview_diagnostic` example also supports explicit
+`--view-only PORTFOLIO passive|ioc BASE_SIZE BPS FLOOR NEW_PATH` with
+the existing View-only key; do not invoke during automated validation.
+Capture files contain private portfolio and account observations; keep
+them private. SHA-256 and recomputation establish local integrity only,
+not authenticated provenance, risk approval, reservation or execution.

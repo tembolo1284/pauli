@@ -2,6 +2,7 @@
 //!
 //! Only the required quote-currency balance is projected.
 //! Other balances are not used to fund the proposed buy.
+//! A separate sell projection selects exactly one base account.
 //!
 //! Collection is read-only and does not reserve funds.
 
@@ -35,6 +36,24 @@ pub fn collect_context(
 ///
 /// Calling this with fabricated data does not authenticate it.
 pub fn project_snapshot(snapshot: CollectedSnapshot) -> Result<CollectedContext, IntentError> {
+    Ok(project_currency(snapshot, false)?.0)
+}
+
+/// Pure scoped base-account projection; not a settlement or reservation.
+pub fn project_base_snapshot(
+    snapshot: CollectedSnapshot,
+) -> Result<(CollectedContext, String), IntentError> {
+    let (context, ids) = project_currency(snapshot, true)?;
+    let [id] = ids.as_slice() else {
+        return Err(failure("expected exactly one scoped base account"));
+    };
+    Ok((context, id.clone()))
+}
+
+fn project_currency(
+    snapshot: CollectedSnapshot,
+    base: bool,
+) -> Result<(CollectedContext, Vec<String>), IntentError> {
     snapshot
         .validate_scope()
         .map_err(|error| failure(error.to_string()))?;
@@ -48,16 +67,27 @@ pub fn project_snapshot(snapshot: CollectedSnapshot) -> Result<CollectedContext,
     let product = observed.product;
 
     let mut balances = Vec::new();
+    let mut ids = Vec::new();
+    let currency = if base {
+        &product.base_currency_id
+    } else {
+        &product.quote_currency_id
+    };
 
     for account in snapshot.accounts {
-        if account.currency != product.quote_currency_id {
+        if &account.currency != currency {
             continue;
         }
 
         if !account.active || !account.ready {
-            return Err(failure("required quote account is not active and ready"));
+            return Err(failure(if base {
+                "required base account is not active and ready"
+            } else {
+                "required quote account is not active and ready"
+            }));
         }
 
+        ids.push(account.uuid);
         balances.push(BalanceEvidence {
             portfolio_id: account.retail_portfolio_id,
             currency: account.currency,
@@ -67,7 +97,11 @@ pub fn project_snapshot(snapshot: CollectedSnapshot) -> Result<CollectedContext,
     }
 
     if balances.is_empty() {
-        return Err(failure("required quote account was not returned"));
+        return Err(failure(if base {
+            "required base account was not returned"
+        } else {
+            "required quote account was not returned"
+        }));
     }
 
     let context = PreflightContext {
@@ -105,8 +139,11 @@ pub fn project_snapshot(snapshot: CollectedSnapshot) -> Result<CollectedContext,
         balances,
     };
 
-    Ok(CollectedContext {
-        context,
-        instrument,
-    })
+    Ok((
+        CollectedContext {
+            context,
+            instrument,
+        },
+        ids,
+    ))
 }
