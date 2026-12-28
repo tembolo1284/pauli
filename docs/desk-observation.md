@@ -97,7 +97,8 @@ The body contains:
 - Portfolio hash.
 - Observation start and end in Unix milliseconds.
 - Account counts: observed, zero balance, inactive.
-- Unreadable accounts, each with a reason.
+- Unreadable accounts, each with a reason. One that is not
+  ready also carries its amounts, as described below.
 - The cash currency, currently USD.
 - Cash rows and position rows.
 - `accounting_posted` and `trading_authorized`, both false.
@@ -115,8 +116,18 @@ ready, as long as it reads as empty.
 
 An account is listed as unreadable when its amounts are not
 plain decimals of at most 18 places, or when it is not ready
-and holds anything. Its balance is never shown. It does not
-hide the other rows.
+and holds anything. It is never a cash or position row. It
+does not hide the other rows.
+
+An unreadable entry contains the currency, an account hash
+and a reason. An account that is not ready and holds anything
+has the reason `account is not ready` and also carries
+`available`, `held` and `total`, by the same rules as a row.
+The three are given together or not at all. They let a
+display show the wallet flagged instead of hiding it. They
+are the venue's figures for a wallet it does not let trade,
+so a reader must keep them out of any position or risk
+number. An account whose amounts cannot be read carries none.
 
 Raw account and portfolio identifiers never appear. Only
 their SHA-256 hashes do.

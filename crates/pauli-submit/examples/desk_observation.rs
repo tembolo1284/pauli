@@ -42,6 +42,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SCHEMA: &str = "pauli.desk-observation.v1";
 const VENUE: &str = "coinbase-spot";
 const CASH_CURRENCY: &str = "USD";
+const NOT_READY: &str = "account is not ready";
 
 const MARKER_FILE: &str = "DESK_SNAPSHOT";
 const MARKER_PREFIX: &str = "ferrumdesk-snapshot-v1";
@@ -175,10 +176,17 @@ fn body(
 
         // The venue lists wallets it has not made ready for use. One that
         // reads as empty is counted with the other empty wallets. One that
-        // holds anything, or cannot be read, is reported and never shown.
+        // holds anything is reported with the venue's amounts, so a display
+        // can show it flagged. It is never a cash or position row. One that
+        // cannot be read is reported without amounts.
         let entry = match amounts {
             Ok(None) => Ok(None),
-            _ if !account.ready => Err("account is not ready".to_owned()),
+            Ok(Some(mut value)) if !account.ready => {
+                value["reason"] = json!(NOT_READY);
+                unreadable.push(value);
+                continue;
+            }
+            Err(_) if !account.ready => Err(NOT_READY.to_owned()),
             other => other,
         };
 
@@ -273,6 +281,44 @@ fn check_rows(body: &Value, field: &str, cash: bool) -> Result<u64> {
     Ok(rows.len() as u64)
 }
 
+/// Check the wallets that were reported instead of shown. A wallet that is
+/// not ready may carry the venue's amounts: all three or none, adding up,
+/// and never those of an empty wallet.
+fn check_unreadable(body: &Value) -> Result<u64> {
+    let entries = body["unreadable_accounts"]
+        .as_array()
+        .ok_or("missing unreadable_accounts")?;
+
+    for entry in entries {
+        if !valid_currency(text(entry, "currency")?)
+            || !valid_hash(text(entry, "account_hash")?)
+            || text(entry, "reason")?.is_empty()
+        {
+            return Err("invalid unreadable account entry".into());
+        }
+
+        let given = ["available", "held", "total"]
+            .iter()
+            .filter(|field| !entry[**field].is_null())
+            .count();
+
+        if given == 0 {
+            continue;
+        }
+
+        let total = atoms(text(entry, "total")?)?;
+        let sum = atoms(text(entry, "available")?)?
+            .checked_add(atoms(text(entry, "held")?)?)
+            .ok_or("wallet total overflow")?;
+
+        if entry["reason"] != NOT_READY || total != sum || total == 0 {
+            return Err("inconsistent unreadable account amounts".into());
+        }
+    }
+
+    Ok(entries.len() as u64)
+}
+
 /// Check a saved observation. This establishes internal consistency only,
 /// not provenance and not current balances.
 fn check(document: &Value) -> Result<()> {
@@ -304,10 +350,7 @@ fn check(document: &Value) -> Result<()> {
         return Err("invalid observation clock".into());
     }
 
-    let unreadable = body["unreadable_accounts"]
-        .as_array()
-        .ok_or("missing unreadable_accounts")?
-        .len() as u64;
+    let unreadable = check_unreadable(body)?;
 
     let listed = check_rows(body, "cash", true)? + check_rows(body, "positions", false)?;
 
@@ -529,13 +572,27 @@ fn summary(document: &Value) -> String {
     let body = &document["body"];
     let rows = |field: &str| body[field].as_array().map_or(0, Vec::len);
 
-    format!(
+    // Not-ready wallets whose amounts were published.
+    let flagged = body["unreadable_accounts"].as_array().map_or(0, |entries| {
+        entries
+            .iter()
+            .filter(|entry| entry["total"].is_string())
+            .count()
+    });
+
+    let mut line = format!(
         "{} accounts observed, {} cash and {} position rows, {} unreadable",
         body["accounts_observed"],
         rows("cash"),
         rows("positions"),
         rows("unreadable_accounts"),
-    )
+    );
+
+    if flagged > 0 {
+        line.push_str(&format!(", {flagged} of them not ready with amounts"));
+    }
+
+    line
 }
 
 /// Read and publish marks. A failure here is reported and never stops the
@@ -791,7 +848,84 @@ mod tests {
         assert_eq!(unreadable[0]["currency"], "BTC");
         assert_eq!(unreadable[1]["reason"], "account is not ready");
 
-        check(&envelope(body).unwrap()).unwrap();
+        // A wallet whose amounts cannot be read publishes none.
+        assert_eq!(unreadable[0].as_object().unwrap().len(), 3);
+
+        let document = envelope(body).unwrap();
+        check(&document).unwrap();
+        assert_eq!(
+            summary(&document),
+            "5 accounts observed, 1 cash and 0 position rows, 2 unreadable, \
+             1 of them not ready with amounts"
+        );
+    }
+
+    #[test]
+    fn not_ready_wallet_with_a_balance_publishes_the_venues_amounts() {
+        let mut accounts = fixture_accounts().unwrap();
+        accounts[2].ready = false;
+
+        let body = body(Environment::Live, FIXTURE_PORTFOLIO, &accounts, 10, 20).unwrap();
+
+        // The wallet is reported, never listed as a position.
+        assert_eq!(body["positions"].as_array().unwrap().len(), 1);
+        assert_eq!(body["positions"][0]["currency"], "BTC");
+        assert_eq!(
+            body["unreadable_accounts"],
+            json!([{
+                "currency": "ETH",
+                "account_hash": hash_text("fixture-account-eth"),
+                "reason": "account is not ready",
+                "available": "0.250000000000000000",
+                "held": "0.05",
+                "total": "0.3",
+            }])
+        );
+        check(&envelope(body.clone()).unwrap()).unwrap();
+
+        // A not-ready cash wallet is reported the same way, never as cash.
+        accounts[0].ready = false;
+        let cash = super::body(Environment::Live, FIXTURE_PORTFOLIO, &accounts, 10, 20).unwrap();
+        assert_eq!(cash["cash"], json!([]));
+        assert_eq!(cash["unreadable_accounts"][1]["currency"], "USD");
+        assert_eq!(cash["unreadable_accounts"][1]["total"], "1275.75");
+        check(&envelope(cash).unwrap()).unwrap();
+
+        // Amounts come all together or not at all, must add up, are never
+        // those of an empty wallet, and belong to a not-ready wallet only.
+        let edits: [fn(&mut Value); 6] = [
+            |entry| {
+                entry.as_object_mut().unwrap().remove("held");
+            },
+            |entry| {
+                entry.as_object_mut().unwrap().remove("total");
+            },
+            |entry| entry["total"] = json!("0.31"),
+            |entry| entry["total"] = json!(0.3),
+            |entry| {
+                entry["available"] = json!("0");
+                entry["held"] = json!("0");
+                entry["total"] = json!("0");
+            },
+            |entry| entry["reason"] = json!("balance currency differs from account currency"),
+        ];
+
+        for (index, edit) in edits.iter().enumerate() {
+            let mut edited = body.clone();
+            edit(&mut edited["unreadable_accounts"][0]);
+            assert!(check(&envelope(edited).unwrap()).is_err(), "edit {index}");
+        }
+
+        // An entry without amounts needs a currency, a hash and a reason.
+        for field in ["currency", "account_hash", "reason"] {
+            let mut edited = body.clone();
+            let entry = edited["unreadable_accounts"][0].as_object_mut().unwrap();
+            entry.retain(|key, _| !matches!(key.as_str(), "available" | "held" | "total"));
+            check(&envelope(edited.clone()).unwrap()).unwrap();
+
+            edited["unreadable_accounts"][0][field] = json!("");
+            assert!(check(&envelope(edited).unwrap()).is_err(), "{field}");
+        }
     }
 
     #[test]
@@ -810,23 +944,29 @@ mod tests {
         assert_eq!(empty["zero_balance_accounts"], 1);
         assert_eq!(empty["positions"].as_array().unwrap().len(), 2);
 
-        // A not-ready wallet that holds something is reported, never shown.
+        // A not-ready wallet that holds something is reported with its
+        // amounts, never listed as a position.
         accounts[1].ready = false;
         let held = observe(&accounts);
         let unreadable = held["unreadable_accounts"].as_array().unwrap();
         assert_eq!(unreadable.len(), 1);
         assert_eq!(unreadable[0]["currency"], "BTC");
         assert_eq!(unreadable[0]["reason"], "account is not ready");
+        assert_eq!(unreadable[0]["available"], "0.01500000");
+        assert_eq!(unreadable[0]["held"], "0");
+        assert_eq!(unreadable[0]["total"], "0.015");
         assert_eq!(held["positions"].as_array().unwrap().len(), 1);
         assert_eq!(held["positions"][0]["currency"], "ETH");
 
-        // One whose amounts cannot be read is reported as not ready too.
+        // One whose amounts cannot be read is reported as not ready too,
+        // without amounts.
         accounts[3].hold.value = "-1".into();
         let unread = observe(&accounts);
         let unreadable = unread["unreadable_accounts"].as_array().unwrap();
         assert_eq!(unreadable.len(), 2);
         assert_eq!(unreadable[1]["currency"], "SOL");
         assert_eq!(unreadable[1]["reason"], "account is not ready");
+        assert_eq!(unreadable[1].as_object().unwrap().len(), 3);
         assert_eq!(unread["zero_balance_accounts"], 0);
 
         // A ready wallet keeps the specific reason.
