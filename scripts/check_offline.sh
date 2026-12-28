@@ -155,6 +155,10 @@ cargo clippy \
     --all-targets \
     -- -D warnings
 
+printf '\n=== Durable spot sell risk binding (fixture only) ===\n'
+
+bash scripts/sell_risk_binding_demo.sh
+
 printf '\n=== Durable IOC risk binding (fixture only) ===\n'
 
 bash scripts/ioc_risk_binding_demo.sh

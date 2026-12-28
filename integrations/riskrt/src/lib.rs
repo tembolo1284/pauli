@@ -5,6 +5,7 @@
 pub mod ioc_binding;
 pub mod policy_binding;
 pub mod preview_authorization;
+pub mod sell_binding;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};

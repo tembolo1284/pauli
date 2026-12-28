@@ -870,6 +870,29 @@ Oversells, stale observations, and unmet venue minimums are refused.
 Run `bash scripts/sell_policy_demo.sh` for exact offline fixtures and
 negative cases. The checker runs it automatically.
 
+### Part 7D Batch 2 — Durable fixture sell inventory binding
+
+The standalone riskrt adapter adds a distinct fictional sell scope and
+normalizes only BTC-USD limit SELL orders: post-only GTC or non-post-only
+IOC with the exact fixture grid. No existing buy path is changed.
+
+- The Pauli binding commits the plan, inventory, market observation,
+  logical identity, price floor, execution policy and exclusive deadline.
+- Independent risk balances must match whole available lots (floor)
+  and conservative settled exposure (ceiling). Riskrt independently
+  assesses and reserves base lots; no buy cash reserve is created.
+- One active reservation per fixture journal prevents parallel holds.
+  Repeated, altered or expired approvals cannot be consumed.
+- Fresh independent market and inventory observations must reproduce the
+  same economics. The original risk policy and risk snapshot must remain
+  exact and unexpired; a new snapshot is a new review, not silent refresh.
+- Consumption retains the hold, including after process restart. No
+  ledger posting, terminal release, prepared order or submission occurs.
+
+Run `bash scripts/sell_risk_binding_demo.sh` after installing the matching
+riskrt adapter. The fixture scope is separate from the package ledger and
+cannot prove real account balances or authorize live sells.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.
