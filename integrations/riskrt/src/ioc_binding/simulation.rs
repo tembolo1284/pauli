@@ -102,21 +102,25 @@ fn sync_evidence(path: &Path) -> Result<()> {
 }
 
 impl FixtureExecution<'_> {
-    fn claim(&self, risk: &Value) -> Value {
-        json!({
+    fn claim(&self, risk: &Value, review: Option<&Value>) -> Value {
+        let mut claim = json!({
             "schema": "pauli.fixture-ioc-claim.v1",
             "mode": "OfflineOnly", "scenario": self.scenario.name(),
             "binding_id": self.proposal.binding_id(),
             "intent_fingerprint": self.proposal.fingerprint(),
             "approval_id": risk["approval_id"], "client_order_id": risk["client_order_id"],
             "plan": self.proposal.plan(), "trading_authorized": false,
-        })
+        });
+        if let Some(review) = review {
+            claim["preview_admission"] = review.clone();
+        }
+        claim
     }
 
-    fn report(&self, risk: &Value, modeled: &Value) -> Value {
+    fn report(&self, risk: &Value, modeled: &Value, review: Option<&Value>) -> Value {
         json!({
             "schema": "pauli.fixture-ioc-report.v1",
-            "claim": self.claim(risk), "consumed_risk_receipt": risk,
+            "claim": self.claim(risk, review), "consumed_risk_receipt": risk,
             "settlement": modeled, "synthetic_attempts": 1,
             "submission_requests": 0, "ledger_postings": 0, "reservation_releases": 0,
         })
@@ -131,6 +135,17 @@ impl FixtureExecution<'_> {
         admission: FixtureAdmission<'_>,
         stop: StopAfter,
     ) -> Result<Value> {
+        self.execute_inner(reviewer, lease, admission, stop, None)
+    }
+
+    pub(super) fn execute_inner(
+        &self,
+        reviewer: &mut DurableReviewer,
+        lease: &PortfolioLease,
+        admission: FixtureAdmission<'_>,
+        stop: StopAfter,
+        review: Option<&Value>,
+    ) -> Result<Value> {
         let risk = inspect(self.proposal, reviewer, lease)?;
         if risk["risk_state"] != "Reserved" {
             return Err("fixture execution requires a new reserved approval".into());
@@ -140,7 +155,10 @@ impl FixtureExecution<'_> {
         replay(NonZeroUsize::MIN, &records)?;
         fs::create_dir(self.directory)?;
         sync_dir(self.directory.parent().ok_or("missing fixture parent")?)?;
-        publish(&self.directory.join("claim.json"), &self.claim(&risk))?;
+        publish(
+            &self.directory.join("claim.json"),
+            &self.claim(&risk, review),
+        )?;
         let mut writer = JournalWriter::create(self.directory.join("journal.bin"))?;
         writer.append(&records[0])?;
         let consumed = consume(
@@ -161,7 +179,7 @@ impl FixtureExecution<'_> {
         // The pure model itself has no side effects or transport.
         publish(
             &self.directory.join("report.json"),
-            &self.report(&consumed, &modeled),
+            &self.report(&consumed, &modeled, review),
         )?;
         writer.append(&records[2])?;
         if stop == StopAfter::Report {
@@ -179,21 +197,30 @@ impl FixtureExecution<'_> {
             return Err("fixture interruption after retained report and journal prefix".into());
         }
         drop(writer);
-        self.recover(reviewer, lease)
+        self.recover_inner(reviewer, lease, review)
     }
 
     /// Resume only journal reconciliation, never the simulated attempt.
     pub fn recover(&self, reviewer: &DurableReviewer, lease: &PortfolioLease) -> Result<Value> {
+        self.recover_inner(reviewer, lease, None)
+    }
+
+    pub(super) fn recover_inner(
+        &self,
+        reviewer: &DurableReviewer,
+        lease: &PortfolioLease,
+        review: Option<&Value>,
+    ) -> Result<Value> {
         let risk = inspect(self.proposal, reviewer, lease)?;
         if risk["risk_state"] != "Consumed" {
             return Err("fixture approval has not been consumed".into());
         }
-        if load(&self.directory.join("claim.json"))? != self.claim(&risk) {
+        if load(&self.directory.join("claim.json"))? != self.claim(&risk, review) {
             return Err("fixture claim mismatch".into());
         }
         let report = load(&self.directory.join("report.json"))?;
         let (modeled, expected) = model::model(self.proposal, self.scenario)?;
-        if report != self.report(&risk, &modeled) {
+        if report != self.report(&risk, &modeled, review) {
             return Err("retained fixture report mismatch".into());
         }
         // A previous synchronization could have failed after a complete

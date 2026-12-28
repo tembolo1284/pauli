@@ -40,6 +40,24 @@ impl IocProposal {
         original: &Snapshot,
         inputs: IocProposalInputs<'_>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::build_inner(original, inputs, None)
+    }
+
+    // A separate identity domain prevents ordinary fixture proposals from
+    // accidentally inheriting preview-bound risk authority.
+    pub(super) fn build_reviewed(
+        original: &Snapshot,
+        inputs: IocProposalInputs<'_>,
+        digest: &str,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::build_inner(original, inputs, Some(digest))
+    }
+
+    fn build_inner(
+        original: &Snapshot,
+        inputs: IocProposalInputs<'_>,
+        preview_digest: Option<&str>,
+    ) -> Result<Self, Box<dyn Error>> {
         let ttl = inputs
             .valid_until
             .checked_sub(inputs.observed_at_ms / 1000)
@@ -59,7 +77,16 @@ impl IocProposal {
         )?;
         // Stable order and approval IDs for one logical proposal/leg,
         // even if a caller attempts to change budget or price controls.
-        let key = json!([IOC_FIXTURE_PORTFOLIO, logical.as_str(), leg.as_str()]);
+        let key = match preview_digest {
+            Some(digest) => json!([
+                IOC_FIXTURE_PORTFOLIO,
+                "preview-bound-v1",
+                digest,
+                logical.as_str(),
+                leg.as_str()
+            ]),
+            None => json!([IOC_FIXTURE_PORTFOLIO, logical.as_str(), leg.as_str()]),
+        };
         let id = |domain: &str| -> Result<ClientOrderId, Box<dyn Error>> {
             let bytes = serde_json::to_vec(&json!([domain, key]))?;
             Ok(ClientOrderId::new(format!("{:x}", Sha256::digest(bytes)))?)

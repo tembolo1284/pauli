@@ -159,6 +159,10 @@ printf '\n=== Durable IOC execution and recovery simulation ===\n'
 
 bash scripts/ioc_simulation_demo.sh
 
+printf '\n=== Preview-bound fixture IOC admission ===\n'
+
+bash scripts/ioc_preview_admission_demo.sh
+
 printf '\n=== Preview-bound risk authorization (fixture only) ===\n'
 
 bash scripts/preview_authorization_demo.sh

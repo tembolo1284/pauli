@@ -807,6 +807,42 @@ construct a live submission transport.
 Run `bash scripts/ioc_simulation_demo.sh` with the sibling riskrt
 fixture adapter. The offline checker invokes it without credentials.
 
+### Part 7C Batch 5 — Preview-bound fixture IOC admission
+
+The fictional IOC preview is independently reloaded and replayed against
+an expected digest and exact controls. Only the distinct IOC fixture
+portfolio is supported; asserted View-only venue captures are refused.
+The diagnostic digest derives stable risk and order identities in a
+separate domain from ordinary fixture proposals. The preview and risk
+plans must match exactly. A different diagnostic cannot reuse this approval.
+
+- Admission expires no later than five seconds after diagnostic completion
+  or the original diagnostic window, whichever is earlier. Riskrt may
+  impose an earlier expiry. Reserve checks product, scope, quote and cash;
+  risk evidence cannot predate diagnostic completion at second resolution.
+- Require independently later market and product/permission/balance
+  observations after risk issuance. Refuse price, product, scope,
+  risk-version or insufficient cash changes; never reprice. A trial
+  consumption against a clone of the registry rejects altered risk inputs
+  even at the same version before any execution claim. Riskrt rechecks
+  on durable consumption.
+- The claim and simulated report retain the reviewed digest, controls,
+  admission market, context, time, risk cash/version observations and
+  a digest of the full risk consumption inputs using riskrt's event codec.
+  Recovery requires the same retained evidence and consumption time,
+  not current conditions or another risk decision. A claim with no report
+  cannot complete. Existing unbound simulation evidence remains compatible.
+- This is a caller-supplied fixture, not an authentication or consensus
+  boundary. Preserve the authoritative fixture journal and attempt root;
+  separate journals do not deduplicate across hosts. The deterministic
+  example reconstructs its fictional inputs on restart. Authenticated
+  observation persistence and distributed ownership remain production work.
+  All holds remain retained; no postings or releases.
+
+Run `bash scripts/ioc_preview_admission_demo.sh` for full, partial, zero
+and unresolved synthetic attempts and separate-process replay. No new
+live IOC capability, cancellation authority or credential access is added.
+
 ## 9. Known Limitations
 
 - Live IOC submission and live cancellation recovery remain unverified.

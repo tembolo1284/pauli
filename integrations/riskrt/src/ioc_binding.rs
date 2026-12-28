@@ -1,5 +1,6 @@
 //! Fixture-only IOC reservation and consumption, with no prepared order,
 //! transport, live authority, posting, or release.
+pub mod admission;
 mod proposal;
 pub mod simulation;
 pub use proposal::{IocProposal, IocProposalInputs};
