@@ -168,6 +168,10 @@ printf '\n=== Durable spot sell execution and recovery simulation ===\n'
 
 bash scripts/sell_simulation_demo.sh
 
+printf '\n=== Preview-bound fixture spot sell admission ===\n'
+
+bash scripts/sell_preview_admission_demo.sh
+
 printf '\n=== Durable IOC risk binding (fixture only) ===\n'
 
 bash scripts/ioc_risk_binding_demo.sh

@@ -32,6 +32,7 @@ pub struct SellProposal {
     pub(super) inventory: InventoryObservation,
     pub(super) valid_until: u64,
     pub(super) settled_lots: u64,
+    pub(super) preview_digest: Option<String>,
     policy: MarketPolicy,
     order_policy: SellPolicy,
 }
@@ -41,6 +42,25 @@ impl SellProposal {
         original: &Snapshot,
         inventory: &InventoryObservation,
         inputs: SellProposalInputs<'_>,
+    ) -> Result<Self> {
+        Self::build_inner(original, inventory, inputs, None)
+    }
+
+    pub(super) fn build_reviewed(
+        original: &Snapshot,
+        inventory: &InventoryObservation,
+        inputs: SellProposalInputs<'_>,
+        digest: &str,
+        risk_digest: &str,
+    ) -> Result<Self> {
+        Self::build_inner(original, inventory, inputs, Some((digest, risk_digest)))
+    }
+
+    fn build_inner(
+        original: &Snapshot,
+        inventory: &InventoryObservation,
+        inputs: SellProposalInputs<'_>,
+        review: Option<(&str, &str)>,
     ) -> Result<Self> {
         let now = inputs.observed_at_ms / 1000;
         let ttl = inputs
@@ -54,7 +74,16 @@ impl SellProposal {
         let leg = ClientOrderId::new(inputs.leg_id)?;
         let policy = inputs.market_policy;
         let plan = original.plan_sell(inventory, inputs.observed_at_ms, policy, inputs.controls)?;
-        let key = json!([SELL_FIXTURE_PORTFOLIO, logical.as_str(), leg.as_str()]);
+        let key = match review {
+            Some((digest, _)) => json!([
+                SELL_FIXTURE_PORTFOLIO,
+                "preview-bound-v1",
+                digest,
+                logical.as_str(),
+                leg.as_str()
+            ]),
+            None => json!([SELL_FIXTURE_PORTFOLIO, logical.as_str(), leg.as_str()]),
+        };
         let id = |domain: &str| -> Result<ClientOrderId> {
             Ok(ClientOrderId::new(format!(
                 "{:x}",
@@ -63,7 +92,7 @@ impl SellProposal {
         };
         let order_id = id("pauli.fixture-sell-order.v1")?;
         let approval_id = id("pauli.fixture-sell-approval.v1")?;
-        let binding = json!({
+        let mut binding = json!({
             "schema": "pauli.fixture-sell-risk-binding.v1",
             "logical_key": key, "order_id": order_id.as_str(), "approval_id": approval_id.as_str(),
             "valid_until": inputs.valid_until, "plan": plan, "market": original, "inventory": inventory,
@@ -74,6 +103,9 @@ impl SellProposal {
                 "max_spread_basis_points": policy.max_spread_basis_points,
             },
         });
+        if let Some((_, risk_digest)) = review {
+            binding["reviewed_risk_evidence_sha256"] = json!(risk_digest);
+        }
         let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&binding)?));
         let identity = ExecutionIdentity::new(&digest, leg.as_str(), SELL_FIXTURE_PORTFOLIO)?;
         let spec = original.product.instrument_spec()?;
@@ -111,6 +143,7 @@ impl SellProposal {
             inventory: inventory.clone(),
             valid_until: inputs.valid_until,
             settled_lots,
+            preview_digest: review.map(|(digest, _)| digest.into()),
             policy,
             order_policy,
         })

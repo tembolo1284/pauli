@@ -1009,3 +1009,38 @@ sell preview evidence to this fixture workflow before consumption.
 
 Run `bash scripts/sell_simulation_demo.sh` for six scenarios, independent
 process recovery, identical receipts and unchanged journals on retries.
+
+### Part 7D Batch 5 — Preview-bound spot sell admission (offline complete)
+
+The synthetic BTC-USD sell workflow binds the exact retained, replayed
+fixture diagnostic and operator controls to a separate proposal identity.
+An independently supplied fictional settled/available inventory
+observation must agree with the diagnostic's available quantity including
+dust. Riskrt checks settled exposure rounded up and available lots rounded
+down against the original snapshot. The identity commits to the exact
+risk policy and snapshot via the canonical risk event codec; changing
+even same-version inputs invalidates the binding.
+
+Reserve only inside the reviewed window. Before consumption require
+fresh independent book, permission, account and inventory observations
+with the same economics and account scope, and exact original risk
+inputs. A non-mutating risk registry trial precedes the attempt. The
+durable claim and report contain the diagnostic digest, risk inputs
+digest and retained admission observations. Recovery rechecks the
+original diagnostic and risk identity and the exact journal prefix, not
+the current clock. Consumed-but-unmarked and marked-but-unreported
+attempts remain unresolved; they are never retried or inferred terminal.
+Standalone simulation identities and existing evidence are unchanged.
+
+Run `bash scripts/sell_preview_admission_demo.sh` for passive and IOC
+full/partial/zero execution across independent processes, including
+ambiguous interruptions. Terminal modeled proceeds and inventory are
+not wallet postings. The actual durable sell hold remains consumed and
+unreleased. View-only diagnostics are deliberately refused by this
+fixture admission. No authenticated execution, actual sell settlement,
+release or live authorization has been introduced.
+
+This completes the planned offline Part 7D series. Part 8A next
+generalizes the spot product contracts for ETH-USD, preserving BTC
+behavior, fixed-point grids and existing evidence. SOL-USD and
+derivative venue/contract onboarding remain separate milestones.
