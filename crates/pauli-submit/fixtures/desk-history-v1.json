@@ -1,0 +1,87 @@
+{
+  "body": {
+    "accounting_posted": false,
+    "environment": "fixture",
+    "fills": [
+      {
+        "commission": "0.29700000",
+        "fill_hash": "a08bbc5da9f425566203a89dec0f92a8997e480d65135a135d6342a179fb1f33",
+        "order_hash": "2209bd3041a537c9479ab86d98b171a0f65e64ba0d0b869e6fbcec64687cb696",
+        "price": "99000.00",
+        "product": "BTC-USD",
+        "side": "BUY",
+        "size": "0.00050000",
+        "size_in_quote": false,
+        "trade_time": "2026-12-24T09:30:15Z",
+        "trade_time_ms": 1798104615000
+      },
+      {
+        "commission": "0.15",
+        "fill_hash": "534e151070f2ecded298f29fa3fba34a1d2d83780445b126b263359067040f54",
+        "order_hash": "351ed3b5160a5f62afb49add836381497df0e9840e676b6aa1973cad9ad9098e",
+        "price": "4000.00",
+        "product": "ETH-USD",
+        "side": "BUY",
+        "size": "25.00",
+        "size_in_quote": true,
+        "trade_time": "2026-12-25T12:00:00.123456Z",
+        "trade_time_ms": 1798200000123
+      },
+      {
+        "commission": "0.59970000",
+        "fill_hash": "ca1227b69c670199bb304d1949c7f81979bcde49c2078e3cac6827ff7b7862f6",
+        "order_hash": "1335545dd08e785d032b104311d4f618c893a3737e39202e54fad9a28a38140f",
+        "price": "99950.00",
+        "product": "BTC-USD",
+        "side": "BUY",
+        "size": "0.00100000",
+        "size_in_quote": false,
+        "trade_time": "2026-12-26T15:58:00.125Z",
+        "trade_time_ms": 1798300680125
+      }
+    ],
+    "fills_from_ms": 1797696001650,
+    "key_scope": "view-only",
+    "observed_end_ms": 1798300801650,
+    "observed_start_ms": 1798300801250,
+    "open_orders": [
+      {
+        "client_order_hash": "1cdb76ed382d8ffdb3200e0b792198254c915491116f2f4614567687cef9c42d",
+        "filled_size": "0.00100000",
+        "order_hash": "1335545dd08e785d032b104311d4f618c893a3737e39202e54fad9a28a38140f",
+        "product": "BTC-USD",
+        "side": "BUY",
+        "status": "OPEN"
+      }
+    ],
+    "portfolio_hash": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+    "products": [
+      {
+        "fills_listed": 2,
+        "fills_seen": 3,
+        "open_orders": 1,
+        "orders_seen": 3,
+        "product": "BTC-USD"
+      },
+      {
+        "fills_listed": 1,
+        "fills_seen": 1,
+        "open_orders": 0,
+        "orders_seen": 2,
+        "product": "ETH-USD"
+      },
+      {
+        "fills_listed": 0,
+        "fills_seen": 0,
+        "open_orders": 0,
+        "orders_seen": 0,
+        "product": "SOL-USD"
+      }
+    ],
+    "trading_authorized": false,
+    "unavailable": [],
+    "venue": "coinbase-spot"
+  },
+  "body_sha256": "26ffad8d5622dd1881b1a9a7db811e72083755d936c7b0d0f572536306b01b30",
+  "schema": "pauli.desk-history.v1"
+}

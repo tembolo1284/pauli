@@ -25,7 +25,7 @@ const MAX_PRODUCTS: usize = 16;
 pub type Reading = (String, std::result::Result<TopOfBook, String>);
 
 /// A product is BASE-USD, with an upper-case base of at most 16 characters.
-fn valid_product(value: &str) -> bool {
+pub fn valid_product(value: &str) -> bool {
     value
         .strip_suffix(QUOTE)
         .and_then(|rest| rest.strip_suffix('-'))

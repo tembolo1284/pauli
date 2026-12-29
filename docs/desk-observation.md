@@ -12,6 +12,9 @@ The live action uses the existing `ReadOnlyClient` and its
 `collect_snapshot` read. It requests key permissions, public
 product rules and account balances.
 
+With `--history` it also requests the order and fill
+history of the named products, through the same client.
+
 A key with Trade or Transfer permission is refused.
 
 No preview, submission, cancellation or transfer is
@@ -29,7 +32,7 @@ From the repository root:
 
 `--watch` repeats the observation and must be at least 10
 seconds. Without it one observation is taken. `--marks` is
-described in section 7.
+described in section 7 and `--history` in section 8.
 
 The credential file must be a regular file with permissions
 400 or 600. It is checked before it is opened.
@@ -134,8 +137,9 @@ their SHA-256 hashes do.
 
 ## 5. What It Does Not Establish
 
-- Open orders or fills. Those remain with claims,
-  checkpoints and the execution export.
+- Reconciled orders or fills. Those remain with claims,
+  checkpoints and the execution export. Section 8 describes
+  an optional display of the venue's own history.
 - Prices, values or P&L.
 - That the balances are still current. The observation is
   sequential, not atomic, and ages from its end time.
@@ -200,3 +204,73 @@ The fictional fixture adds marks on request:
         -p pauli-submit \
         --example desk_observation -- \
         fixture /tmp/desk-fixture --marks
+
+## 8. History
+
+Open orders and recent fills are optional and off by default.
+Add a product list to the live action to publish them:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        live .env_dev "$HOME/desk-snapshots/live" --watch 15 \
+        --history BTC-USD,ETH-USD,SOL-USD
+
+Each product must be quoted in USD. At most 8 are accepted.
+
+The read is the existing `ReadOnlyClient::history` read, once
+per product, with the same View-only key as the balances. It
+requests no preview, submission or cancellation. It follows a
+successful balance observation in the same cycle and carries
+that observation's portfolio hash. When the balances could
+not be read, history is skipped for that cycle.
+
+It is a third file, `pauli/coinbase-history.json`, replaced
+on every observation like the other two.
+
+The envelope has the schema identifier
+`pauli.desk-history.v1`. The body contains the environment,
+venue, key scope, portfolio hash, observation start and end,
+the start of the fill window, product rows, open order rows,
+fill rows, unavailable products, and `accounting_posted` and
+`trading_authorized`, both false.
+
+Each product row counts the orders and fills the venue
+returned and how many of them are listed.
+
+An order is listed as open unless its status is `FILLED`,
+`CANCELLED`, `EXPIRED` or `FAILED`. A status this tool does
+not know is therefore listed, never hidden. Each open order
+row contains the product, an order hash, a client order hash
+when the venue gave one, the side, the status and the filled
+size. The venue's history read used here returns no order
+price, size or time, so none is published.
+
+Fills are listed when their trade time is within the last 7
+days, at most the 100 most recent per product. Older fills
+are counted, not listed. Each fill row contains the product,
+a fill hash, the order hash, the side, the price, size and
+commission as the venue's decimal text, the venue's trade
+time, and that time in Unix milliseconds. `size` is in quote
+currency when `size_in_quote` is true. No base amount, value
+or fee currency is derived.
+
+A product whose history cannot be read, or that holds a row
+this tool cannot read, is listed as unavailable with a
+reason. It does not hide the other products. A failed history
+read is reported and never stops the balance observation.
+
+Raw order, fill and portfolio identifiers never appear. Only
+their SHA-256 hashes do.
+
+The rows are the venue's own history at the time of reading.
+The reads are paginated, not atomic, and are not reconciled
+against Pauli's journals. They are a display aid, not
+execution evidence and not an accounting input.
+
+The fictional fixture adds history on request:
+
+    cargo run --offline --locked \
+        -p pauli-submit \
+        --example desk_observation -- \
+        fixture /tmp/desk-fixture --history

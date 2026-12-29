@@ -1,7 +1,8 @@
 //! View-only account observation for a desk display.
 //!
 //! live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS] [--marks PRODUCTS]
-//! fixture SNAPSHOT_DIR [--marks]
+//!     [--history PRODUCTS]
+//! fixture SNAPSHOT_DIR [--marks] [--history]
 //! verify JSON_FILE
 //!
 //! The live action reads balances with a View-only key and publishes the
@@ -10,6 +11,10 @@
 //!
 //! With `--marks BTC-USD,ETH-USD` it also publishes the public top of book
 //! for those products as a second file. That read uses no key.
+//!
+//! With `--history BTC-USD,ETH-USD` it also publishes the open orders and
+//! recent fills of those products as a third file. That read uses the same
+//! View-only key and follows a successful balance observation.
 //!
 //! A watch does not stop when an observation fails. It reports the failure,
 //! leaves the previous file in place and tries again.
@@ -20,6 +25,9 @@
 #[allow(dead_code)]
 #[path = "pilot_wallet_support/amount.rs"]
 mod amount;
+
+#[path = "desk_observation_support/history.rs"]
+mod history;
 
 #[path = "desk_observation_support/marks.rs"]
 mod marks;
@@ -484,6 +492,15 @@ fn publish_marks(directory: &Path, document: &Value) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn publish_history(directory: &Path, document: &Value) -> Result<PathBuf> {
+    history::check(document)?;
+
+    let path = directory.join(history::OUTPUT);
+    replace(&path, &pretty(document)?)?;
+
+    Ok(path)
+}
+
 /// Refuse a credential file that other users can read, before opening it.
 fn check_credentials(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
@@ -614,11 +631,31 @@ fn mark(directory: &Path, products: &[String]) {
     }
 }
 
+/// Read and publish open orders and recent fills. A failure here is
+/// reported and never stops the balance observation.
+fn record(credentials: &Path, directory: &Path, portfolio_hash: &str, products: &[String]) {
+    let published = history::observe(credentials, portfolio_hash, products).and_then(|document| {
+        let path = publish_history(directory, &document)?;
+        Ok((document, path))
+    });
+
+    match published {
+        Ok((document, path)) => println!(
+            "{} {}: {}",
+            now_millis().unwrap_or_default(),
+            path.display(),
+            history::summary(&document)
+        ),
+        Err(error) => eprintln!("history failed, previous file left in place: {error}"),
+    }
+}
+
 fn live(
     credentials: &Path,
     directory: &Path,
     watch: Option<u64>,
     products: &[String],
+    history_products: &[String],
 ) -> Result<()> {
     check_credentials(credentials)?;
     prepare(directory, Environment::Live)?;
@@ -626,6 +663,9 @@ fn live(
     let mut failures = 0;
 
     loop {
+        // The portfolio the balances were read from in this cycle.
+        let mut portfolio_hash = None;
+
         match observe(credentials).and_then(|document| {
             let path = publish(directory, &document)?;
             Ok((document, path))
@@ -644,6 +684,9 @@ fn live(
                     path.display(),
                     summary(&document)
                 );
+                portfolio_hash = document["body"]["portfolio_hash"]
+                    .as_str()
+                    .map(str::to_owned);
             }
             Err(error) => {
                 failures += 1;
@@ -665,6 +708,15 @@ fn live(
             mark(directory, products);
         }
 
+        // History belongs to the portfolio the balances came from, so it is
+        // read only after those were read in this cycle.
+        if !history_products.is_empty() {
+            match &portfolio_hash {
+                Some(portfolio) => record(credentials, directory, portfolio, history_products),
+                None => eprintln!("history skipped, balances were not read in this cycle"),
+            }
+        }
+
         let Some(seconds) = watch else {
             return Ok(());
         };
@@ -682,11 +734,12 @@ fn pause(seconds: u64, failures: u32) -> u64 {
     }
 }
 
-/// Options of the live action: `--watch SECONDS` and `--marks PRODUCTS`,
-/// each at most once and in either order.
-fn live_options(rest: &[String]) -> Result<(Option<u64>, Vec<String>)> {
+/// Options of the live action: `--watch SECONDS`, `--marks PRODUCTS` and
+/// `--history PRODUCTS`, each at most once and in any order.
+fn live_options(rest: &[String]) -> Result<(Option<u64>, Vec<String>, Vec<String>)> {
     let mut watch = None;
     let mut products = None;
+    let mut history_products = None;
     let mut rest = rest.iter();
 
     while let Some(flag) = rest.next() {
@@ -703,11 +756,40 @@ fn live_options(rest: &[String]) -> Result<(Option<u64>, Vec<String>)> {
                 watch = Some(seconds);
             }
             "--marks" if products.is_none() => products = Some(marks::products(value)?),
-            _ => return Err("expected optional --watch SECONDS and --marks PRODUCTS".into()),
+            "--history" if history_products.is_none() => {
+                history_products = Some(history::products(value)?);
+            }
+            _ => {
+                return Err(
+                    "expected optional --watch SECONDS, --marks PRODUCTS and --history PRODUCTS"
+                        .into(),
+                );
+            }
         }
     }
 
-    Ok((watch, products.unwrap_or_default()))
+    Ok((
+        watch,
+        products.unwrap_or_default(),
+        history_products.unwrap_or_default(),
+    ))
+}
+
+/// Options of the fixture action: `--marks` and `--history`, each at most
+/// once and in either order.
+fn fixture_options(rest: &[String]) -> Result<(bool, bool)> {
+    let mut with_marks = false;
+    let mut with_history = false;
+
+    for flag in rest {
+        match flag.as_str() {
+            "--marks" if !with_marks => with_marks = true,
+            "--history" if !with_history => with_history = true,
+            _ => return Err("expected optional --marks and --history".into()),
+        }
+    }
+
+    Ok((with_marks, with_history))
 }
 
 fn run(args: &[String]) -> Result<()> {
@@ -718,17 +800,16 @@ fn run(args: &[String]) -> Result<()> {
             if document["schema"] == marks::SCHEMA {
                 marks::check(&document)?;
                 println!("Marks verified: {}", marks::summary(&document));
+            } else if document["schema"] == history::SCHEMA {
+                history::check(&document)?;
+                println!("History verified: {}", history::summary(&document));
             } else {
                 check(&document)?;
                 println!("Observation verified: {}", summary(&document));
             }
         }
         [action, directory, rest @ ..] if action == "fixture" => {
-            let with_marks = match rest {
-                [] => false,
-                [flag] if flag == "--marks" => true,
-                _ => return Err("expected optional --marks".into()),
-            };
+            let (with_marks, with_history) = fixture_options(rest)?;
 
             let directory = Path::new(directory);
             prepare(directory, Environment::Fixture)?;
@@ -740,21 +821,28 @@ fn run(args: &[String]) -> Result<()> {
                 let path = publish_marks(directory, &marks::fixture_document()?)?;
                 println!("Fictional marks written: {}", path.display());
             }
+
+            if with_history {
+                let path = publish_history(directory, &history::fixture_document()?)?;
+                println!("Fictional history written: {}", path.display());
+            }
         }
         [action, credentials, directory, rest @ ..] if action == "live" => {
-            let (watch, products) = live_options(rest)?;
+            let (watch, products, history_products) = live_options(rest)?;
 
             live(
                 Path::new(credentials),
                 Path::new(directory),
                 watch,
                 &products,
+                &history_products,
             )?;
         }
         _ => {
             return Err(
-                "expected live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS] [--marks PRODUCTS], \
-                 fixture SNAPSHOT_DIR [--marks] or verify JSON_FILE"
+                "expected live CREDENTIAL_FILE SNAPSHOT_DIR [--watch SECONDS] [--marks PRODUCTS] \
+                 [--history PRODUCTS], fixture SNAPSHOT_DIR [--marks] [--history] or \
+                 verify JSON_FILE"
                     .into(),
             );
         }
@@ -1067,13 +1155,13 @@ mod tests {
         fs::set_permissions(&credentials, fs::Permissions::from_mode(0o644)).unwrap();
         let snapshot = directory.join("snapshot");
 
-        let error = live(&credentials, &snapshot, None, &[])
+        let error = live(&credentials, &snapshot, None, &[], &[])
             .unwrap_err()
             .to_string();
         assert!(error.contains("permissions"), "{error}");
         assert!(!snapshot.exists());
 
-        let missing = live(&directory.join("absent.env"), &snapshot, None, &[]);
+        let missing = live(&directory.join("absent.env"), &snapshot, None, &[], &[]);
         assert!(missing.is_err());
         assert!(!snapshot.exists());
 
@@ -1093,6 +1181,10 @@ mod tests {
         assert!(run(&["submit", "a", "b"]).is_err());
         assert!(run(&["fixture", "a", "--marks", "BTC-USD"]).is_err());
         assert!(run(&["fixture", "a", "--watch"]).is_err());
+        assert!(run(&["fixture", "a", "--history", "BTC-USD"]).is_err());
+        assert!(run(&["fixture", "a", "--history", "--history"]).is_err());
+        assert!(run(&["fixture", "a", "--marks", "--marks"]).is_err());
+        assert!(run(&["live", "a", "b", "--history"]).is_err());
     }
 
     #[test]
@@ -1101,19 +1193,50 @@ mod tests {
             live_options(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
         };
 
-        assert_eq!(options(&[]).unwrap(), (None, vec![]));
-        assert_eq!(options(&["--watch", "15"]).unwrap(), (Some(15), vec![]));
+        assert_eq!(options(&[]).unwrap(), (None, vec![], vec![]));
+        assert_eq!(
+            options(&["--watch", "15"]).unwrap(),
+            (Some(15), vec![], vec![])
+        );
         assert_eq!(
             options(&["--marks", "ETH-USD,BTC-USD"]).unwrap(),
-            (None, vec!["BTC-USD".to_owned(), "ETH-USD".to_owned()])
+            (
+                None,
+                vec!["BTC-USD".to_owned(), "ETH-USD".to_owned()],
+                vec![]
+            )
         );
         assert_eq!(
             options(&["--marks", "SOL-USD", "--watch", "30"]).unwrap(),
-            (Some(30), vec!["SOL-USD".to_owned()])
+            (Some(30), vec!["SOL-USD".to_owned()], vec![])
         );
         assert_eq!(
             options(&["--watch", "30", "--marks", "SOL-USD"]).unwrap(),
-            (Some(30), vec!["SOL-USD".to_owned()])
+            (Some(30), vec!["SOL-USD".to_owned()], vec![])
+        );
+        assert_eq!(
+            options(&["--history", "ETH-USD,BTC-USD"]).unwrap(),
+            (
+                None,
+                vec![],
+                vec!["BTC-USD".to_owned(), "ETH-USD".to_owned()]
+            )
+        );
+        assert_eq!(
+            options(&[
+                "--history",
+                "BTC-USD",
+                "--watch",
+                "30",
+                "--marks",
+                "SOL-USD"
+            ])
+            .unwrap(),
+            (
+                Some(30),
+                vec!["SOL-USD".to_owned()],
+                vec!["BTC-USD".to_owned()]
+            )
         );
 
         assert!(options(&["--watch", "9"]).is_err());
@@ -1123,6 +1246,9 @@ mod tests {
         assert!(options(&["--marks", "BTC-EUR"]).is_err());
         assert!(options(&["--watch", "15", "--watch", "15"]).is_err());
         assert!(options(&["--marks", "BTC-USD", "--marks", "ETH-USD"]).is_err());
+        assert!(options(&["--history"]).is_err());
+        assert!(options(&["--history", "btc-usd"]).is_err());
+        assert!(options(&["--history", "BTC-USD", "--history", "ETH-USD"]).is_err());
         assert!(options(&["--forever", "60"]).is_err());
     }
 
@@ -1165,6 +1291,44 @@ mod tests {
         // Neither checker accepts the other kind of document.
         assert!(check(&read_document(&marks_file).unwrap()).is_err());
         assert!(marks::check(&read_document(&balances_file).unwrap()).is_err());
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn fixture_history_is_written_only_when_asked_and_verifies_by_schema() {
+        let directory = scratch("fixture-history");
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+
+        run(&["fixture".to_owned(), text(&directory)]).unwrap();
+        assert_eq!(fs::read_dir(directory.join("pauli")).unwrap().count(), 1);
+
+        run(&[
+            "fixture".to_owned(),
+            text(&directory),
+            "--history".to_owned(),
+            "--marks".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(fs::read_dir(directory.join("pauli")).unwrap().count(), 3);
+
+        let history_file = directory.join(history::OUTPUT);
+        let document = read_document(&history_file).unwrap();
+        history::check(&document).unwrap();
+        run(&["verify".to_owned(), text(&history_file)]).unwrap();
+
+        // The history is for the portfolio the balances were read from.
+        let balances = read_document(&directory.join(OUTPUT)).unwrap();
+        assert_eq!(
+            document["body"]["portfolio_hash"],
+            balances["body"]["portfolio_hash"]
+        );
+
+        // No checker accepts another kind of document.
+        assert!(check(&document).is_err());
+        assert!(marks::check(&document).is_err());
+        assert!(history::check(&balances).is_err());
+        assert!(history::check(&read_document(&directory.join(marks::OUTPUT)).unwrap()).is_err());
 
         fs::remove_dir_all(&directory).unwrap();
     }
