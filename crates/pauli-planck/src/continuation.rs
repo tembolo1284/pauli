@@ -78,6 +78,24 @@ impl Resume {
         )
     }
 
+    /// Before any settlement, recover the exact managed start observed during
+    /// continuation. A valid older ID journal or a different epoch is not proof.
+    pub fn verify_observed_floor(&self, ids: &ClientIds) -> Result<()> {
+        self.validate(&self.history, self.generation, self.epoch)?;
+        let floor = ids.following()?;
+        require(
+            ids.scope().environment() == ExecutionEnvironment::Paper
+                && ids.scope().instance_id() == format!("managed-v1-{}", self.history)
+                && floor.started
+                && format!(
+                    "{:016x}{:016x}",
+                    floor.venue.history_high, floor.venue.history_low
+                ) == self.resumed_history
+                && floor.venue.generation == self.resumed_generation
+                && floor.epoch == self.resumed_epoch.get(),
+        )
+    }
+
     fn counts(&self, prior: &ReportJournal) -> Result<(usize, usize)> {
         prior.ensure_healthy()?;
         let cp = prior.checkpoint();
@@ -139,14 +157,7 @@ impl Resume {
             _ => return Err(E::InvalidState("expected managed login")),
         };
         ids.observe_login(login)?;
-        require(
-            format!(
-                "{:016x}{:016x}",
-                login.venue.history_high, login.venue.history_low
-            ) == self.resumed_history
-                && login.venue.generation == self.resumed_generation
-                && login.epoch == self.resumed_epoch.get(),
-        )?;
+        self.verify_observed_floor(ids)?;
         require(
             matches!(ReportCursor::from_login(ids,Some(cp),login),
             Err(E::EpochChanged{expected,received}) if expected==self.epoch && received==self.resumed_epoch.get())
@@ -291,6 +302,14 @@ impl Record {
     }
 }
 
+fn one_appended_id_record(before: &[u8], after: &[u8]) -> bool {
+    !before.is_empty()
+        && before.ends_with(b"\n")
+        && after.strip_prefix(before).is_some_and(|tail| {
+            tail.len() > 1 && tail.ends_with(b"\n") && !tail[..tail.len() - 1].contains(&b'\n')
+        })
+}
+
 /// Offline boundary. The digest comes from the parent process, never a sibling hash file.
 pub fn verified(root: &Path, pin: &str) -> Result<Resume> {
     let bytes = fs::read(root.join("continuation.json"))?;
@@ -313,6 +332,7 @@ pub fn verified(root: &Path, pin: &str) -> Result<Resume> {
     }
     for who in ["maker", "taker"] {
         for file in [
+            "ids.journal",
             "reports.journal",
             "orders.journal",
             "claims.journal",
@@ -322,6 +342,11 @@ pub fn verified(root: &Path, pin: &str) -> Result<Resume> {
         ] {
             check_file(&format!("riskrt-state/{who}/{file}"))?;
         }
+        let original = format!("identity-before/{who}.journal");
+        check_file(&original)?;
+        let before = fs::read(root.join(original))?;
+        let after = fs::read(root.join(format!("riskrt-state/{who}/ids.journal")))?;
+        require(one_appended_id_record(&before, &after))?;
     }
     Ok(record.resume)
 }

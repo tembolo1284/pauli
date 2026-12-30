@@ -40,3 +40,18 @@ and update Faraday's pinned package and append-only identity evidence
 acceptance. Repeat the managed clean-stop and kill drills using v5,
 including stale and twin refusals. Do not treat the Pauli-only tests as
 integrated Gate 4 evidence.
+
+## Consumer migration — batch 2
+
+The managed v5 continuation seal now includes the original client-ID journals
+and their exact observed extensions for both clients. The original snapshots
+must be a byte prefix of the observed files, with exactly one complete new
+record. Riskrt independently recovers each journal (including the original
+hash chain) and checks the recovered floor against the resumed identity before
+either terminal posting. It must not settle with a valid old prefix, another
+epoch, a different history, or an unsealed client-ID file.
+
+The historical v4 source pins remain unchanged. Their existing receipts are
+historical evidence, not v5 admission. This check is restricted to Faraday's
+one-order-per-client paper drill; it does not migrate live or historical
+journals and is not distributed writer fencing.

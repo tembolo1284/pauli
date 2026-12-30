@@ -132,3 +132,89 @@ fn replacement_or_missing_prefix_never_passes() {
     }
     assert!(compare_reports(&prefix, &seen, 3).is_err());
 }
+
+#[test]
+fn sealed_id_prefix_allows_exactly_one_complete_record() {
+    let before = b"header\nold-floor\nallocation\n";
+    assert!(one_appended_id_record(
+        before,
+        b"header\nold-floor\nallocation\nnew-floor\n"
+    ));
+    for after in [
+        b"header\nold-floor\nallocation\n".as_slice(),
+        b"header\nold-floor\nallocation\nnew-floor",
+        b"header\nold-floor\nallocation\nnew-floor\nextra\n",
+        b"header\nnew-floor\nallocation\nnew-floor\n",
+        b"header\nold-floor\nallocation\n\n",
+    ] {
+        assert!(!one_appended_id_record(before, after));
+    }
+    assert!(!one_appended_id_record(b"", b"new-floor\n"));
+}
+
+#[test]
+fn settlement_requires_exact_recovered_observation() {
+    use pauli_core::venue::{ExecutionScope, VenueId};
+    use planck_wire::{LoginAccepted, VenueId as WireId};
+    use std::num::NonZeroU16;
+    let dir = std::env::temp_dir().join(format!(
+        "pauli-continuation-floor-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("ids.journal");
+    let scope = ExecutionScope::new(
+        VenueId::Planck,
+        ExecutionEnvironment::Paper,
+        format!("managed-v1-{H}"),
+        "account",
+        "portfolio",
+    )
+    .unwrap();
+    let client = NonZeroU16::new(7).unwrap();
+    let ids = ClientIds::create(&path, scope.clone(), client).unwrap();
+    let proof = sample(false).resume;
+    let start = LoginAccepted {
+        session_id: 7,
+        idle_timeout_ms: 0,
+        epoch: 8,
+        next_report: 1,
+        live_from: 1,
+        last_client_order_id: 0,
+        venue: WireId {
+            history_high: 0x1111111111111111,
+            history_low: 0x1111111111111111,
+            generation: 1,
+        },
+    };
+    ids.observe_login(start).unwrap();
+    assert!(proof.verify_observed_floor(&ids).is_err());
+    let original = fs::read(&path).unwrap();
+    ids.observe_login(LoginAccepted {
+        epoch: 9,
+        venue: WireId {
+            generation: 3,
+            ..start.venue
+        },
+        ..start
+    })
+    .unwrap();
+    drop(ids);
+    let ids = ClientIds::recover(&path, scope.clone(), client).unwrap();
+    proof.verify_observed_floor(&ids).unwrap();
+    drop(ids);
+    // A structurally valid old prefix cannot establish observed continuity.
+    let old = dir.join("old.journal");
+    fs::write(&old, original).unwrap();
+    let ids = ClientIds::recover(&old, scope, client).unwrap();
+    assert!(matches!(
+        proof.verify_observed_floor(&ids),
+        Err(E::IdentityMismatch)
+    ));
+    drop(ids);
+    fs::remove_dir_all(dir).unwrap();
+}
