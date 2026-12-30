@@ -6,6 +6,7 @@
 //! Use one journal per configured Planck instance and client
 //! session. Never recreate a lost journal to resume trading.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -17,6 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use pauli_core::ClientOrderId;
+use planck_wire::{Following, LoginAccepted, LoginRequest, VenueId as WireVenueId, Verdict};
+
+use crate::ReportCheckpoint;
 use pauli_core::venue::{ExecutionEnvironment, ExecutionScope, ScopedClientOrderId};
 
 use crate::{PlanckError, validate_scope};
@@ -64,16 +68,40 @@ struct Allocation {
     wire_id: u64,
 }
 
+/// The old header and allocation records remain readable. A v4 reader
+/// refuses the new record rather than silently dropping the venue floor.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VenueFloor {
+    history_high: u64,
+    history_low: u64,
+    generation: u64,
+    epoch: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum JournalEntry {
+    Allocation(Allocation),
+    Floor(VenueFloor),
+}
+
+#[derive(Debug)]
+struct Tail {
+    file: File,
+    last_digest: String,
+    length: u64,
+    poisoned: bool,
+    following: Following,
+}
+
 #[derive(Debug)]
 pub struct ClientIds {
-    file: File,
+    tail: RefCell<Tail>,
     scope: ExecutionScope,
     client_id: NonZeroU16,
     mappings: BTreeMap<ClientOrderId, NonZeroU64>,
     high_water: u64,
-    last_digest: String,
-    length: u64,
-    poisoned: bool,
 }
 
 impl ClientIds {
@@ -87,6 +115,7 @@ impl ClientIds {
         client_id: NonZeroU16,
     ) -> Result<Self, PlanckError> {
         let header = Header::new(&scope, client_id)?;
+        let following = initial_following(&scope)?;
 
         let parent = path
             .parent()
@@ -114,14 +143,17 @@ impl ClientIds {
         directory.sync_all()?;
 
         Ok(Self {
-            file,
+            tail: RefCell::new(Tail {
+                file,
+                last_digest: digest,
+                length: line.len() as u64,
+                poisoned: false,
+                following,
+            }),
             scope,
             client_id,
             mappings: BTreeMap::new(),
             high_water: 0,
-            last_digest: digest,
-            length: line.len() as u64,
-            poisoned: false,
         })
     }
 
@@ -175,15 +207,35 @@ impl ClientIds {
 
         let mut mappings = BTreeMap::new();
         let mut high_water = 0_u64;
+        let mut following = initial_following(&scope)?;
 
         for line in lines {
+            let (payload, digest) = decode_line(&last_digest, line)?;
+
+            let entry: JournalEntry = serde_json::from_slice(payload)?;
+            let allocation = match entry {
+                JournalEntry::Allocation(allocation) => allocation,
+                JournalEntry::Floor(floor) => {
+                    let venue = WireVenueId {
+                        history_high: floor.history_high,
+                        history_low: floor.history_low,
+                        generation: floor.generation,
+                    };
+                    let candidate = checked_floor(following, venue, floor.epoch)?;
+                    if candidate == following || (!following.started && high_water != 0) {
+                        return Err(PlanckError::CorruptJournal(
+                            "invalid venue floor transition",
+                        ));
+                    }
+                    following = candidate;
+                    last_digest = digest;
+                    continue;
+                }
+            };
+
             if mappings.len() >= MAX_ALLOCATIONS {
                 return Err(PlanckError::JournalCapacity);
             }
-
-            let (payload, digest) = decode_line(&last_digest, line)?;
-
-            let allocation: Allocation = serde_json::from_slice(payload)?;
 
             let expected_id = high_water
                 .checked_add(1)
@@ -212,14 +264,17 @@ impl ClientIds {
         }
 
         Ok(Self {
-            file,
+            tail: RefCell::new(Tail {
+                file,
+                last_digest,
+                length,
+                poisoned: false,
+                following,
+            }),
             scope,
             client_id,
             mappings,
             high_water,
-            last_digest,
-            length,
-            poisoned: false,
         })
     }
 
@@ -278,31 +333,10 @@ impl ClientIds {
             wire_id: next.get(),
         };
 
-        let payload = serde_json::to_vec(&allocation)?;
-        let (line, digest) = encode_line(&self.last_digest, &payload);
-
-        let next_length = self
-            .length
-            .checked_add(line.len() as u64)
-            .ok_or(PlanckError::JournalCapacity)?;
-
-        if next_length > MAX_BYTES {
-            return Err(PlanckError::JournalCapacity);
-        }
-
-        // A partial write or a failed sync has an ambiguous
-        // result. The writer must remain blocked thereafter.
-        self.poisoned = true;
-
-        self.file.write_all(&line)?;
-        self.file.sync_all()?;
+        self.append(&serde_json::to_vec(&allocation)?)?;
 
         self.mappings.insert(key.client_order_id().clone(), next);
-
         self.high_water = next.get();
-        self.last_digest = digest;
-        self.length = next_length;
-        self.poisoned = false;
 
         Ok(next)
     }
@@ -325,13 +359,145 @@ impl ClientIds {
         Ok(())
     }
 
+    /// Snapshot of the durable managed identity; not execution authority.
+    pub fn following(&self) -> Result<Following, PlanckError> {
+        self.ensure_healthy()?;
+        Ok(self.tail.borrow().following)
+    }
+
+    pub(crate) fn login_request(
+        &self,
+        prior: Option<&ReportCheckpoint>,
+        token: u64,
+    ) -> Result<LoginRequest, PlanckError> {
+        let floor = self.following()?;
+        if !floor.started && (prior.is_some() || !self.is_empty()) {
+            return Err(PlanckError::InvalidState(
+                "legacy execution state has no verified v5 venue floor",
+            ));
+        }
+        let id = u32::from(self.client_id.get());
+        if let Some(cp) = prior {
+            if cp.scope() != self.scope() || cp.client_id() != self.client_id() {
+                return Err(PlanckError::IdentityMismatch);
+            }
+            let next = if cp.epoch().get() == floor.epoch {
+                cp.next_report().get()
+            } else {
+                1
+            };
+            Ok(LoginRequest::resuming(id, token, floor.epoch, next).expecting(floor.venue))
+        } else if floor.started {
+            Ok(LoginRequest::resuming(id, token, floor.epoch, 1).expecting(floor.venue))
+        } else {
+            Ok(LoginRequest::fresh(id, token).expecting(floor.venue))
+        }
+    }
+
+    /// Persist a valid observation before the socket can be used for reports
+    /// or writes, including a newer generation that needs reconciliation.
+    pub(crate) fn observe_login(&self, login: LoginAccepted) -> Result<Following, PlanckError> {
+        if login.session_id != self.client_id.get() {
+            return Err(PlanckError::IdentityMismatch);
+        }
+        if login.next_report == 0 || login.live_from < login.next_report {
+            return Err(PlanckError::InvalidState("invalid login replay boundary"));
+        }
+        let floor = self.following()?;
+        let candidate = checked_floor(floor, login.venue, login.epoch)?;
+        if !floor.started && !self.is_empty() {
+            return Err(PlanckError::InvalidState("missing durable venue floor"));
+        }
+        if candidate != floor {
+            let record = VenueFloor {
+                history_high: candidate.venue.history_high,
+                history_low: candidate.venue.history_low,
+                generation: candidate.venue.generation,
+                epoch: candidate.epoch,
+            };
+            self.append(&serde_json::to_vec(&record)?)?;
+            self.tail.borrow_mut().following = candidate;
+        }
+        Ok(candidate)
+    }
+
+    fn append(&self, payload: &[u8]) -> Result<(), PlanckError> {
+        self.ensure_healthy()?;
+        let mut tail = self.tail.borrow_mut();
+        let (line, digest) = encode_line(&tail.last_digest, payload);
+        let length = tail
+            .length
+            .checked_add(line.len() as u64)
+            .ok_or(PlanckError::JournalCapacity)?;
+        if length > MAX_BYTES {
+            return Err(PlanckError::JournalCapacity);
+        }
+        if tail.file.metadata()?.len() != tail.length {
+            tail.poisoned = true;
+            return Err(PlanckError::CorruptJournal("external journal modification"));
+        }
+        tail.poisoned = true;
+        tail.file.write_all(&line)?;
+        tail.file.sync_all()?;
+        tail.length = length;
+        tail.last_digest = digest;
+        tail.poisoned = false;
+        Ok(())
+    }
+
     fn ensure_healthy(&self) -> Result<(), PlanckError> {
-        if self.poisoned {
+        if self.tail.borrow().poisoned {
             return Err(PlanckError::JournalPoisoned);
         }
 
         Ok(())
     }
+}
+
+fn initial_following(scope: &ExecutionScope) -> Result<Following, PlanckError> {
+    // Managed Gate 3/4 scopes already carry the independently configured
+    // history. Other local paper scopes pin their first accepted start.
+    let Some(history) = scope.instance_id().strip_prefix("managed-v1-") else {
+        return Ok(Following::default());
+    };
+    if history.len() != 32
+        || !history
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(PlanckError::IdentityMismatch);
+    }
+    let value = u128::from_str_radix(history, 16).map_err(|_| PlanckError::IdentityMismatch)?;
+    if value == 0 {
+        return Err(PlanckError::IdentityMismatch);
+    }
+    Ok(Following::expecting(WireVenueId {
+        history_high: (value >> 64) as u64,
+        history_low: value as u64,
+        generation: 0,
+    }))
+}
+
+// Identity agreement is delegated to Planck's canonical implementation.
+// A managed execution login must identify a real start, not a configured
+// history at generation zero or an epochless/unmanaged observation.
+fn checked_floor(
+    mut floor: Following,
+    venue: WireVenueId,
+    epoch: u64,
+) -> Result<Following, PlanckError> {
+    if epoch == 0 || !venue.well_formed() || (venue.managed() && venue.generation == 0) {
+        return Err(PlanckError::InvalidState("invalid venue start identity"));
+    }
+    let previous = floor;
+    let verdict = floor.take(&venue, epoch);
+    if !verdict.accepted() {
+        return Err(PlanckError::VenueRefused(verdict));
+    }
+    if verdict == Verdict::Newer && previous.epoch == epoch {
+        return Err(PlanckError::InvalidState("new generation reused an epoch"));
+    }
+    Ok(floor)
 }
 
 fn check_file(path: &Path, file: &File) -> Result<(), PlanckError> {

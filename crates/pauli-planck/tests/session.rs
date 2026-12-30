@@ -79,6 +79,11 @@ fn login(next: u64, live_from: u64) -> LoginAccepted {
         next_report: next,
         live_from,
         last_client_order_id: 0,
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     }
 }
 

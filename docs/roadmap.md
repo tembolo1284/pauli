@@ -1102,3 +1102,14 @@ are synthetic fixtures, not current venue specifications. Planning
 reports cannot establish authenticated preview, risk approval, holds,
 settlement or execution authority. Next: product-scoped preview and
 risk binding; durable ETH replay follows separately.
+
+### Gate 4 | Planck wire v5 compatibility
+
+- Batch 1: managed paper login with the canonical Following rules and
+  durable venue floor in the client-ID journal. Keep EpochChanged and
+  Gate 3 proof checks; no execution claim is retried on login refusal.
+- Batch 2: Riskrt v5 peer compatibility and Faraday managed restart
+  acceptance, including append-only floor verification and stale/twin
+  negative controls. Gate 4 stays open pending integrated evidence.
+- Resume Part 8A ETH fixture preview/risk binding after compatibility
+  is established. Live trading remains independently authorized.

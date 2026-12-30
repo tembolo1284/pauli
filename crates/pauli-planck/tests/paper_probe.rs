@@ -23,6 +23,11 @@ fn accepted(client: u16) -> LoginAccepted {
         next_report: 1,
         live_from: 1,
         last_client_order_id: 0,
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     }
 }
 
@@ -249,20 +254,20 @@ fn complete_login_and_resume_flow_transmits_no_orders() {
 
         let second = exchange(
             &listener,
-            LoginRequest::fresh(8, TOKENS[1]),
+            LoginRequest::fresh(8, TOKENS[1]).expecting(accepted(7).venue),
             &accepted(8).to_bytes(),
         );
 
         let duplicate = exchange(
             &listener,
-            LoginRequest::fresh(7, TOKENS[0]),
+            LoginRequest::fresh(7, TOKENS[0]).expecting(accepted(7).venue),
             &already_logged_in.to_bytes(),
         );
 
         assert_no_more_messages(duplicate);
         assert_no_more_messages(first);
 
-        let resume = LoginRequest::resuming(7, TOKENS[0], EPOCH, 1);
+        let resume = LoginRequest::resuming(7, TOKENS[0], EPOCH, 1).expecting(accepted(7).venue);
 
         // Simulate the gateway still processing the
         // previous connection's disconnect.

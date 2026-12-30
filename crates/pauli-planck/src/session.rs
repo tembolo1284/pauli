@@ -58,6 +58,8 @@ impl ReportCheckpoint {
 
     /// Prepare a reconnect login using an explicitly supplied
     /// credential. The credential is not stored here.
+    /// Low-level cursor-only helper; actual connections must use the
+    /// durable identity floor through TcpSession or managed continuation.
     pub fn resume_request(&self, token: u64) -> LoginRequest {
         LoginRequest::resuming(
             u32::from(self.client_id.get()),
@@ -136,6 +138,9 @@ impl ReportCursor {
             }
         }
 
+        if prior.is_none() {
+            ids.observe_login(login)?;
+        }
         let checkpoint = ReportCheckpoint::new(ids.scope().clone(), ids.client_id(), epoch, next)?;
 
         Ok(Self {

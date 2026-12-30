@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pauli_core::venue::ExecutionEnvironment;
 
-use planck_wire::{Heartbeat, LoginRequest, VenueMessage};
+use planck_wire::{Following, Heartbeat, VenueMessage};
 
 use crate::framing::read_venue_message;
 use crate::paper_plan::unix_millis;
@@ -49,6 +49,7 @@ pub struct TcpSession<'a> {
     cursor: ReportCursor,
     idle_timeout_ms: u16,
     venue_high_water: u64,
+    following: Following,
 }
 
 impl<'a> TcpSession<'a> {
@@ -75,25 +76,12 @@ impl<'a> TcpSession<'a> {
 
         ids.check_venue_high_water(0)?;
 
-        let request = match prior {
-            Some(checkpoint) => {
-                if checkpoint.scope() != ids.scope() || checkpoint.client_id() != ids.client_id() {
-                    return Err(PlanckError::IdentityMismatch);
-                }
-
-                checkpoint.resume_request(token)
-            }
-
-            None => {
-                if !ids.is_empty() {
-                    return Err(PlanckError::InvalidState(
-                        "existing client history requires recovery",
-                    ));
-                }
-
-                LoginRequest::fresh(u32::from(ids.client_id().get()), token)
-            }
-        };
+        if prior.is_none() && !ids.is_empty() {
+            return Err(PlanckError::InvalidState(
+                "existing client history requires recovery",
+            ));
+        }
+        let request = ids.login_request(prior, token)?;
 
         let mut stream = TcpStream::connect_timeout(&address, timeout)?;
 
@@ -115,6 +103,7 @@ impl<'a> TcpSession<'a> {
             }
         };
 
+        let following = ids.observe_login(login)?;
         let cursor = ReportCursor::from_login(ids, prior, login)?;
 
         Ok(Self {
@@ -123,6 +112,7 @@ impl<'a> TcpSession<'a> {
             cursor,
             idle_timeout_ms: login.idle_timeout_ms,
             venue_high_water: login.last_client_order_id,
+            following,
         })
     }
 
@@ -143,7 +133,12 @@ impl<'a> TcpSession<'a> {
     }
 
     pub fn replay_complete(&self) -> bool {
-        self.is_open() && self.cursor.replay_complete()
+        self.is_open()
+            && self
+                .ids
+                .following()
+                .is_ok_and(|floor| floor == self.following)
+            && self.cursor.replay_complete()
     }
 
     pub fn submit_paper(
@@ -229,6 +224,7 @@ impl<'a> TcpSession<'a> {
     }
 
     pub fn receive(&mut self, journal: &mut ReportJournal) -> Result<ObservedMessage, PlanckError> {
+        self.ensure_current_venue()?;
         if let Err(error) = journal.ensure_healthy() {
             self.close();
             return Err(error);
@@ -273,6 +269,7 @@ impl<'a> TcpSession<'a> {
     }
 
     pub fn send_heartbeat(&mut self) -> Result<(), PlanckError> {
+        self.ensure_current_venue()?;
         let result = {
             let stream = self
                 .stream
@@ -295,7 +292,20 @@ impl<'a> TcpSession<'a> {
         self.stream = None;
     }
 
+    fn ensure_current_venue(&mut self) -> Result<(), PlanckError> {
+        match self.ids.following() {
+            Ok(floor) if floor == self.following => Ok(()),
+            _ => {
+                self.close();
+                Err(PlanckError::InvalidState(
+                    "session no longer follows durable venue floor",
+                ))
+            }
+        }
+    }
+
     fn ensure_ready(&mut self, reports: &ReportJournal) -> Result<(), PlanckError> {
+        self.ensure_current_venue()?;
         if !self.replay_complete() {
             return Err(PlanckError::InvalidState(
                 "paper session replay is not complete",

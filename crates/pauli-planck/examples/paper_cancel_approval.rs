@@ -16,7 +16,7 @@ use pauli_core::{
 
 use pauli_planck::{
     CancelClaims, CancelPlan, ClientIds, OrderRegistry, PaperClaims, PaperPlan, PaperWriteOutcome,
-    PlanckAdapter, ReportCheckpoint, ReportJournal, SymbolBinding, TcpSession,
+    PlanckAdapter, ReportJournal, SymbolBinding, TcpSession,
 };
 
 use pauli_submit::venue::{VenueClientOrderId, VenueOrder, VenueProduct};
@@ -40,12 +40,25 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut ids = ClientIds::create(&directory.join("ids.journal"), scope.clone(), client_id)?;
 
-    let checkpoint = ReportCheckpoint::new(
-        scope.clone(),
-        client_id,
-        NonZeroU64::new(100).unwrap(),
-        NonZeroU64::MIN,
-    )?;
+    let checkpoint = pauli_planck::ReportCursor::from_login(
+        &ids,
+        None,
+        LoginAccepted {
+            session_id: client_id.get(),
+            idle_timeout_ms: 3000,
+            epoch: 100,
+            next_report: 1,
+            live_from: 1,
+            last_client_order_id: 0,
+            venue: planck_wire::VenueId {
+                history_high: 1,
+                history_low: 2,
+                generation: 1,
+            },
+        },
+    )?
+    .checkpoint()
+    .clone();
 
     let mut reports = ReportJournal::create(&directory.join("reports.journal"), &ids, &checkpoint)?;
 
@@ -130,6 +143,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             next_report: 1,
             live_from: 1,
             last_client_order_id: 0,
+            venue: planck_wire::VenueId {
+                history_high: 1,
+                history_low: 2,
+                generation: 1,
+            },
         };
 
         stream.write_all(&response.to_bytes()).unwrap();

@@ -81,6 +81,11 @@ fn prepare(directory: &Directory) {
             next_report: 1,
             live_from: 1,
             last_client_order_id: 0,
+            venue: planck_wire::VenueId {
+                history_high: 1,
+                history_low: 2,
+                generation: 1,
+            },
         },
     )
     .unwrap();

@@ -76,6 +76,7 @@ pub enum PlanckError {
     ApprovalMismatch,
     ClockFailure,
     LoginRefused(planck_wire::LoginRejectReason),
+    VenueRefused(planck_wire::Verdict),
     Wire(planck_wire::WireError),
     Io(io::Error),
     Serialization(serde_json::Error),
@@ -135,6 +136,7 @@ impl fmt::Display for PlanckError {
             Self::ClockFailure => {
                 write!(f, "invalid system clock")
             }
+            Self::VenueRefused(reason) => write!(f, "Planck venue refused: {}", reason.name()),
             Self::LoginRefused(reason) => {
                 write!(f, "Planck login refused: {reason:?}")
             }

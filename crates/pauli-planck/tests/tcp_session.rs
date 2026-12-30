@@ -107,6 +107,11 @@ fn login(next: u64, live_from: u64) -> LoginAccepted {
         next_report: next,
         live_from,
         last_client_order_id: 0,
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     }
 }
 
@@ -330,4 +335,242 @@ fn reconnect_uses_recovered_report_checkpoint() {
     session.close();
 
     second_venue.join().unwrap();
+}
+
+#[test]
+fn durable_floor_refuses_wrong_stale_and_twin_after_recovery() {
+    use planck_wire::{VenueId as WireId, Verdict};
+    let fixture = Fixture::new();
+    let initial = LoginAccepted {
+        venue: WireId {
+            history_high: 1,
+            history_low: 2,
+            generation: 4,
+        },
+        ..login(1, 1)
+    };
+    let (addr, server) = spawn_venue(move |mut stream| {
+        let request = read_login(&mut stream);
+        assert_eq!(request.known, WireId::NONE);
+        assert_eq!(request.epoch, 0);
+        stream.write_all(&initial.to_bytes()).unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let cp = {
+        let session = TcpSession::connect(addr, &fixture.ids, None, 12345, TIMEOUT).unwrap();
+        session.checkpoint().clone()
+    };
+    server.join().unwrap();
+    let path = fixture.directory.join("client-ids.journal");
+    let before = fs::read(&path).unwrap();
+    let scope = fixture.ids.scope().clone();
+    let client_id = fixture.ids.client_id();
+    // Release the original owner, retaining the files.
+    let directory = fixture.directory.clone();
+    assert!(ClientIds::recover(&path, scope.clone(), client_id).is_err());
+    // Swap in a disposable owner so the original can be reopened in place.
+    let mut fixture = fixture;
+    let replacement =
+        ClientIds::create(&directory.join("unused.journal"), scope.clone(), client_id).unwrap();
+    drop(std::mem::replace(&mut fixture.ids, replacement));
+    let reopened = ClientIds::recover(&path, scope, client_id).unwrap();
+    assert_eq!(ids_floor(&reopened), (initial.venue, initial.epoch));
+
+    for (venue, epoch, verdict) in [
+        (
+            WireId {
+                history_high: 9,
+                ..initial.venue
+            },
+            100,
+            Verdict::WrongHistory,
+        ),
+        (
+            WireId {
+                generation: 3,
+                ..initial.venue
+            },
+            99,
+            Verdict::Stale,
+        ),
+        (initial.venue, 101, Verdict::Twin),
+        (WireId::NONE, 100, Verdict::WrongHistory),
+    ] {
+        let (addr, server) = spawn_venue(move |mut stream| {
+            let request = read_login(&mut stream);
+            assert_eq!(request.known, initial.venue);
+            assert_eq!(request.epoch, initial.epoch);
+            stream
+                .write_all(
+                    &LoginAccepted {
+                        venue,
+                        epoch,
+                        ..initial
+                    }
+                    .to_bytes(),
+                )
+                .unwrap();
+            let mut byte = [0];
+            assert_eq!(stream.read(&mut byte).unwrap(), 0);
+        });
+        assert!(
+            matches!(TcpSession::connect(addr, &reopened, Some(&cp), 12345, TIMEOUT),
+            Err(PlanckError::VenueRefused(actual)) if actual == verdict)
+        );
+        server.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    for reason in [
+        LoginRejectReason::WrongVenue,
+        LoginRejectReason::StaleVenue,
+        LoginRejectReason::TwinVenue,
+    ] {
+        let (addr, server) = spawn_venue(move |mut stream| {
+            read_login(&mut stream);
+            stream
+                .write_all(&LoginRejected { reason }.to_bytes())
+                .unwrap();
+            let mut byte = [0];
+            assert_eq!(stream.read(&mut byte).unwrap(), 0);
+        });
+        assert!(
+            matches!(TcpSession::connect(addr, &reopened, Some(&cp), 12345, TIMEOUT),
+            Err(PlanckError::LoginRefused(actual)) if actual == reason)
+        );
+        server.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    let newer = LoginAccepted {
+        venue: WireId {
+            generation: 5,
+            ..initial.venue
+        },
+        epoch: 200,
+        ..initial
+    };
+    let (addr, server) = spawn_venue(move |mut stream| {
+        let request = read_login(&mut stream);
+        assert_eq!(request.known, initial.venue);
+        stream.write_all(&newer.to_bytes()).unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    assert!(matches!(
+        TcpSession::connect(addr, &reopened, Some(&cp), 12345, TIMEOUT),
+        Err(PlanckError::EpochChanged {
+            expected: 100,
+            received: 200
+        })
+    ));
+    server.join().unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(&before));
+    let scope = reopened.scope().clone();
+    drop(reopened);
+    let reopened = ClientIds::recover(&path, scope, client_id).unwrap();
+    assert_eq!(ids_floor(&reopened), (newer.venue, newer.epoch));
+    let (addr, server) = spawn_venue(move |mut stream| {
+        let request = read_login(&mut stream);
+        assert_eq!(request.known, newer.venue);
+        assert_eq!(request.epoch, 200);
+        assert_eq!(request.next_report, 1);
+        stream.write_all(&newer.to_bytes()).unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    assert!(matches!(
+        TcpSession::connect(addr, &reopened, Some(&cp), 12345, TIMEOUT),
+        Err(PlanckError::EpochChanged { .. })
+    ));
+    server.join().unwrap();
+}
+
+fn ids_floor(ids: &ClientIds) -> (planck_wire::VenueId, u64) {
+    let floor = ids.following().unwrap();
+    assert!(floor.started && !floor.allow_unmanaged);
+    (floor.venue, floor.epoch)
+}
+
+#[test]
+fn old_epoch_checkpoint_without_floor_refuses_before_connect() {
+    use std::num::NonZeroU64;
+    let fixture = Fixture::new();
+    let checkpoint = pauli_planck::ReportCheckpoint::new(
+        fixture.ids.scope().clone(),
+        fixture.ids.client_id(),
+        NonZeroU64::new(100).unwrap(),
+        NonZeroU64::MIN,
+    )
+    .unwrap();
+    // No listener: the refusal must be local, not a connection error.
+    let addr = "127.0.0.1:1".parse().unwrap();
+    assert!(matches!(
+        TcpSession::connect(addr, &fixture.ids, Some(&checkpoint), 12345, TIMEOUT),
+        Err(PlanckError::InvalidState(
+            "legacy execution state has no verified v5 venue floor"
+        ))
+    ));
+}
+
+#[test]
+fn unmanaged_first_login_is_refused_without_persisting_a_floor() {
+    let fixture = Fixture::new();
+    let path = fixture.directory.join("client-ids.journal");
+    let before = fs::read(&path).unwrap();
+    let (addr, server) = spawn_venue(move |mut stream| {
+        read_login(&mut stream);
+        stream
+            .write_all(
+                &LoginAccepted {
+                    venue: planck_wire::VenueId::NONE,
+                    ..login(1, 1)
+                }
+                .to_bytes(),
+            )
+            .unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    assert!(matches!(
+        TcpSession::connect(addr, &fixture.ids, None, 12345, TIMEOUT),
+        Err(PlanckError::VenueRefused(planck_wire::Verdict::Unmanaged))
+    ));
+    server.join().unwrap();
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn configured_managed_scope_refuses_another_history_on_first_login() {
+    let fixture = Fixture::new();
+    let scope = ExecutionScope::new(
+        VenueId::Planck,
+        ExecutionEnvironment::Paper,
+        "managed-v1-11111111111111111111111111111111",
+        "test-account",
+        "test-portfolio",
+    )
+    .unwrap();
+    let ids = ClientIds::create(
+        &fixture.directory.join("managed.ids"),
+        scope,
+        fixture.ids.client_id(),
+    )
+    .unwrap();
+    let (addr, server) = spawn_venue(move |mut stream| {
+        let request = read_login(&mut stream);
+        assert_eq!(request.known.history_high, 0x1111111111111111);
+        assert_eq!(request.known.history_low, 0x1111111111111111);
+        assert_eq!(request.known.generation, 0);
+        stream.write_all(&login(1, 1).to_bytes()).unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    assert!(matches!(
+        TcpSession::connect(addr, &ids, None, 12345, TIMEOUT),
+        Err(PlanckError::VenueRefused(
+            planck_wire::Verdict::WrongHistory
+        ))
+    ));
+    server.join().unwrap();
+    assert!(!ids.following().unwrap().started);
 }

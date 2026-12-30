@@ -181,6 +181,10 @@ pub fn validate_empty_session(
         return Err(invalid("login session identity mismatch"));
     }
 
+    if !accepted.venue.managed() || accepted.venue.generation == 0 {
+        return Err(invalid("managed venue identity required"));
+    }
+
     if accepted.epoch == 0 {
         return Err(invalid("invalid venue epoch"));
     }
@@ -220,11 +224,24 @@ fn require_accepted(
     Ok(accepted)
 }
 
-fn resume_empty(address: SocketAddr, client_id: u16, token: u64, epoch: u64) -> io::Result<()> {
+fn same_start(following: &planck_wire::Following, accepted: LoginAccepted) -> io::Result<()> {
+    if following.judge(&accepted.venue, accepted.epoch) != planck_wire::Verdict::Same {
+        return Err(invalid("unexpected venue start"));
+    }
+    Ok(())
+}
+
+fn resume_empty(
+    address: SocketAddr,
+    client_id: u16,
+    token: u64,
+    following: &planck_wire::Following,
+) -> io::Result<()> {
     let deadline = Instant::now() + RESUME_TIMEOUT;
 
     loop {
-        let request = LoginRequest::resuming(u32::from(client_id), token, epoch, 1);
+        let request = LoginRequest::resuming(u32::from(client_id), token, following.epoch, 1)
+            .expecting(following.venue);
 
         let attempt_deadline = deadline.min(Instant::now() + IO_TIMEOUT);
 
@@ -232,7 +249,8 @@ fn resume_empty(address: SocketAddr, client_id: u16, token: u64, epoch: u64) -> 
 
         match message {
             VenueMessage::LoginAccepted(accepted) => {
-                return validate_empty_session(accepted, client_id, Some(epoch));
+                same_start(following, accepted)?;
+                return validate_empty_session(accepted, client_id, Some(following.epoch));
             }
 
             VenueMessage::LoginRejected(rejected)
@@ -278,16 +296,30 @@ pub fn run_probe(address: SocketAddr, tokens: [u64; 2]) -> io::Result<u64> {
     let accepted = require_accepted(message, FIRST_CLIENT, None)?;
 
     let epoch = accepted.epoch;
+    let mut following = planck_wire::Following::default();
+    if !following.take(&accepted.venue, epoch).accepted() {
+        return Err(invalid("venue refused"));
+    }
 
     // Keep both independent client sessions connected.
-    let (_second, message) = fresh_login(address, SECOND_CLIENT, tokens[1])?;
-
-    require_accepted(message, SECOND_CLIENT, Some(epoch))?;
+    let (_second, message) = login(
+        address,
+        LoginRequest::fresh(u32::from(SECOND_CLIENT), tokens[1]).expecting(following.venue),
+        Instant::now() + IO_TIMEOUT,
+    )?;
+    same_start(
+        &following,
+        require_accepted(message, SECOND_CLIENT, Some(epoch))?,
+    )?;
 
     // A second simultaneous connection for the first
     // client ID must be rejected.
     {
-        let (_duplicate, message) = fresh_login(address, FIRST_CLIENT, tokens[0])?;
+        let (_duplicate, message) = login(
+            address,
+            LoginRequest::fresh(u32::from(FIRST_CLIENT), tokens[0]).expecting(following.venue),
+            Instant::now() + IO_TIMEOUT,
+        )?;
 
         require_rejection(message, LoginRejectReason::AlreadyLoggedIn)?;
     }
@@ -296,7 +328,7 @@ pub fn run_probe(address: SocketAddr, tokens: [u64; 2]) -> io::Result<u64> {
     // should not generate execution reports.
     drop(first);
 
-    resume_empty(address, FIRST_CLIENT, tokens[0], epoch)?;
+    resume_empty(address, FIRST_CLIENT, tokens[0], &following)?;
 
     Ok(epoch)
 }

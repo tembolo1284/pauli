@@ -41,6 +41,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         next_report: 1,
         live_from: 1,
         last_client_order_id: 0,
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     };
 
     let mut cursor = ReportCursor::from_login(&ids, None, initial_login)?;
@@ -125,6 +130,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         next_report: 4,
         live_from: 4,
         last_client_order_id: wire_id.get(),
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     };
 
     let recovered_cursor = ReportCursor::from_login(

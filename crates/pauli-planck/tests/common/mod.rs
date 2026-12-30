@@ -114,13 +114,26 @@ impl Fixture {
 
         let ids = ClientIds::create(&directory.join("ids.journal"), scope(), client_id()).unwrap();
 
-        let checkpoint = ReportCheckpoint::new(
-            scope(),
-            client_id(),
-            NonZeroU64::new(100).unwrap(),
-            NonZeroU64::MIN,
+        let checkpoint = pauli_planck::ReportCursor::from_login(
+            &ids,
+            None,
+            LoginAccepted {
+                session_id: client_id().get(),
+                epoch: 100,
+                next_report: 1,
+                live_from: 1,
+                idle_timeout_ms: 3000,
+                last_client_order_id: 0,
+                venue: planck_wire::VenueId {
+                    history_high: 1,
+                    history_low: 2,
+                    generation: 1,
+                },
+            },
         )
-        .unwrap();
+        .unwrap()
+        .checkpoint()
+        .clone();
 
         let reports =
             ReportJournal::create(&directory.join("reports.journal"), &ids, &checkpoint).unwrap();
@@ -256,6 +269,11 @@ pub fn send_login(stream: &mut TcpStream, next: u64, live_from: u64, high_water:
         next_report: next,
         live_from,
         last_client_order_id: high_water,
+        venue: planck_wire::VenueId {
+            history_high: 1,
+            history_low: 2,
+            generation: 1,
+        },
     };
 
     stream.write_all(&login.to_bytes()).unwrap();

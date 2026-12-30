@@ -116,14 +116,37 @@ impl Resume {
                 && orders.len() == 1
                 && token != 0,
         )?;
+        let floor = ids.following()?;
+        require(
+            floor.started
+                && format!(
+                    "{:016x}{:016x}",
+                    floor.venue.history_high, floor.venue.history_low
+                ) == self.history
+                && ((floor.venue.generation == self.generation && floor.epoch == self.epoch)
+                    || (floor.venue.generation == self.resumed_generation
+                        && floor.epoch == self.resumed_epoch.get())),
+        )?;
+        let request = ids.login_request(Some(cp), token)?;
         let limit = Duration::from_secs(5);
         let mut stream = TcpStream::connect_timeout(&self.endpoint, limit)?;
         stream.set_read_timeout(Some(limit))?;
         stream.set_write_timeout(Some(limit))?;
-        stream.write_all(&cp.resume_request(token).to_bytes())?;
-        let M::LoginAccepted(login) = read_venue_message(&mut stream)? else {
-            return Err(E::InvalidState("expected managed login"));
+        stream.write_all(&request.to_bytes())?;
+        let login = match read_venue_message(&mut stream)? {
+            M::LoginAccepted(login) => login,
+            M::LoginRejected(rejection) => return Err(E::LoginRefused(rejection.reason)),
+            _ => return Err(E::InvalidState("expected managed login")),
         };
+        ids.observe_login(login)?;
+        require(
+            format!(
+                "{:016x}{:016x}",
+                login.venue.history_high, login.venue.history_low
+            ) == self.resumed_history
+                && login.venue.generation == self.resumed_generation
+                && login.epoch == self.resumed_epoch.get(),
+        )?;
         require(
             matches!(ReportCursor::from_login(ids,Some(cp),login),
             Err(E::EpochChanged{expected,received}) if expected==self.epoch && received==self.resumed_epoch.get())

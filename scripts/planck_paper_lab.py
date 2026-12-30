@@ -63,6 +63,7 @@ def venue_command(
         "--clients", str(run / "clients.txt"),
         "--journal", str(run / "venue-journal"),
         "--durable",
+        "--identity", "create",
         "--on-journal-failure", "stop",
         "--retain-reports", "1024",
         "--retain-sessions", "8",
