@@ -8,6 +8,7 @@ pub mod budget;
 pub mod collection;
 pub mod context;
 pub mod decimal;
+pub mod eth_preview;
 pub mod evidence;
 pub mod identity;
 pub mod intent;

@@ -35,6 +35,7 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PAGES: usize = 100;
 const MAX_ACCOUNTS: usize = 25_000;
 
+pub mod eth;
 pub mod ioc;
 pub mod sell;
 

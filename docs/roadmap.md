@@ -1157,3 +1157,50 @@ path before any new live authorization.
 
 Venue eligibility, product availability and live execution authorization
 are separately established; none is implied by fixture tests.
+
+### Part 8A Batch 4 — ETH View-only preview diagnostics
+
+A distinct ETH-USD request type uses the existing restricted preview
+transport for passive and marketable-limit IOC buys and sells. It is
+not a submission payload, and the existing BTC APIs and $25 live
+pilot cap remain unchanged. Offline buy budgets are diagnostic only.
+No live ETH route is enabled.
+
+The diagnostic reuses product-scoped planning with actual observed
+increments, not the synthetic grid hardcoded in the risk fixture.
+Check public product rules, matching View-only portfolio permissions,
+one exact active funding account (USD for buys, ETH for sells), no
+observed holds, price bounds, venue minima/maxima and modeled fees.
+Available ETH is a preview projection, not authoritative settlement.
+Require a fresh book, matching retained book depth, unchanged account
+identity and balance, and a second observation after the preview.
+Do not silently reprice, resize, retry an order, or treat a changed
+observation as successful evidence.
+
+Require an internally consistent full-size estimate, exact decimal
+arithmetic, clean errors/warnings, an estimated average within the
+selected price bounds and commission within the modeled 100 bp
+buffer. Buy total must equal gross plus fees; sell total must equal
+gross less fees and the sell gross field is mandatory. The transport
+accepts strings or plain decimal JSON numbers. Partial, rounded or
+differently defined venue responses require separate review; these
+diagnostics deliberately fail closed rather than guess their meaning.
+No authenticated ETH response has been established by the fixtures.
+
+Run `bash scripts/eth_preview_diagnostic_demo.sh` for four synthetic
+policies, independent-process replay, exact deterministic bytes and
+overwrite refusal. The example additionally exposes explicit
+`--view-only PORTFOLIO KIND AMOUNT BPS BOUND NEW_PATH` for a separately
+selected operator diagnostic, using the existing scoped View-only key
+in `.env_dev`. It makes only the preview POST and read requests, and
+never creates, cancels or modifies an order. No authenticated example
+is exercised by the offline check. Do not put real account evidence
+or credentials in Git.
+
+Evidence is private, create-new, fsynced, bounded and replay-checked.
+Its digest is not a signature or a proof of authentication. No risk
+approval, reservation, settlement or trading authority is conferred.
+Next: ETH synthetic execution, terminal recovery and preview-bound
+admission. Gate 6C will separately replace retained REST market
+observations with validated Maxwell quotes; preview and wallet scope
+checks remain independent.

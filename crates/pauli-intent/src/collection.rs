@@ -50,6 +50,17 @@ pub fn project_base_snapshot(
     Ok((context, id.clone()))
 }
 
+/// Pure projection with the exact quote account identity for diagnostics.
+pub fn project_quote_snapshot(
+    snapshot: CollectedSnapshot,
+) -> Result<(CollectedContext, String), IntentError> {
+    let (context, ids) = project_currency(snapshot, false)?;
+    let [id] = ids.as_slice() else {
+        return Err(failure("expected exactly one scoped quote account"));
+    };
+    Ok((context, id.clone()))
+}
+
 fn project_currency(
     snapshot: CollectedSnapshot,
     base: bool,
