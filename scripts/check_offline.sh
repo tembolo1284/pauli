@@ -209,6 +209,10 @@ printf '\n=== Durable ETH execution and recovery simulation ===\n'
 
 bash scripts/eth_simulation_demo.sh
 
+printf '\n=== ETH preview-bound fixture admission ===\n'
+
+bash scripts/eth_preview_admission_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \

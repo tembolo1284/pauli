@@ -1,4 +1,5 @@
 //! ETH-only synthetic reservation binding. No submission, posting or release.
+pub mod admission;
 mod proposal;
 pub mod simulation;
 pub use proposal::{Controls, Inputs, Proposal};
@@ -133,6 +134,20 @@ pub fn reserve(
     snapshot: &Snapshot,
     now_ms: u64,
 ) -> Result<Value> {
+    if p.review.is_some() {
+        return Err("preview-bound ETH reservation requires admission wrapper".into());
+    }
+    reserve_inner(p, reviewer, lease, policy, snapshot, now_ms)
+}
+
+fn reserve_inner(
+    p: &Proposal,
+    reviewer: &mut DurableReviewer,
+    lease: &PortfolioLease,
+    policy: &Policy,
+    snapshot: &Snapshot,
+    now_ms: u64,
+) -> Result<Value> {
     scope(reviewer, lease)?;
     let now = p.clock(now_ms)?;
     p.revalidate(&p.original, &p.inventory, now_ms)?;
@@ -163,6 +178,20 @@ pub struct FreshEvidence<'a> {
 /// Independently refreshed book and balances; exact prior risk evidence
 /// must still be valid. A changed observation never silently reprices.
 pub fn consume(
+    p: &Proposal,
+    reviewer: &mut DurableReviewer,
+    lease: &PortfolioLease,
+    policy: &Policy,
+    snapshot: &Snapshot,
+    fresh: FreshEvidence<'_>,
+) -> Result<Value> {
+    if p.review.is_some() {
+        return Err("preview-bound ETH consumption requires admission wrapper".into());
+    }
+    consume_inner(p, reviewer, lease, policy, snapshot, fresh)
+}
+
+fn consume_inner(
     p: &Proposal,
     reviewer: &mut DurableReviewer,
     lease: &PortfolioLease,

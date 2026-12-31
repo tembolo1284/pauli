@@ -3,7 +3,7 @@
 mod model;
 mod storage;
 
-use super::{FreshEvidence, Proposal, Result, consume, inspect};
+use super::{FreshEvidence, Proposal, Result, consume_inner, inspect};
 use pauli_core::{
     journal::JournalWriter,
     lifecycle::OrderStatus,
@@ -56,24 +56,41 @@ pub struct FixtureAdmission<'a> {
 }
 
 impl FixtureExecution<'_> {
-    fn claim(&self, risk: &Value) -> Value {
+    fn claim(&self, risk: &Value, review: Option<&Value>) -> Value {
         // All immutable reservation fields remain part of the claim.
         let mut reservation = risk.clone();
         reservation["risk_state"] = json!("Reserved");
         reservation["consumed_at"] = Value::Null;
-        json!({
+        let mut claim = json!({
             "schema": "pauli.fixture-eth-claim.v1",
             "mode": "OfflineOnly", "scenario": self.scenario.name(),
             "binding_id": self.proposal.binding_id(),
             "intent_fingerprint": self.proposal.fingerprint(),
             "reserved_risk_receipt": reservation, "trading_authorized": false,
-        })
+        });
+        if let Some(review) = review {
+            claim["preview_admission"] = review.clone();
+        }
+        claim
     }
 
-    fn report(&self, risk: &Value, settlement: &Value) -> Value {
+    fn check_review(&self, review: Option<&Value>) -> Result<()> {
+        match (&self.proposal.review, review) {
+            (None, None) => Ok(()),
+            (Some(binding), Some(r))
+                if r["diagnostic_sha256"] == binding.diagnostic
+                    && r["risk_inputs_sha256"] == binding.risk_inputs =>
+            {
+                Ok(())
+            }
+            _ => Err("ETH fixture preview admission mismatch".into()),
+        }
+    }
+
+    fn report(&self, risk: &Value, settlement: &Value, review: Option<&Value>) -> Value {
         json!({
             "schema": "pauli.fixture-eth-report.v1",
-            "claim": self.claim(risk),
+            "claim": self.claim(risk, review),
             "consumed_risk_receipt": risk,
             "settlement": settlement,
             "synthetic_attempts": 1,
@@ -90,6 +107,18 @@ impl FixtureExecution<'_> {
         admission: FixtureAdmission<'_>,
         stop: StopAfter,
     ) -> Result<Value> {
+        self.execute_inner(reviewer, lease, admission, stop, None)
+    }
+
+    pub(super) fn execute_inner(
+        &self,
+        reviewer: &mut DurableReviewer,
+        lease: &PortfolioLease,
+        admission: FixtureAdmission<'_>,
+        stop: StopAfter,
+        review: Option<&Value>,
+    ) -> Result<Value> {
+        self.check_review(review)?;
         let risk = inspect(self.proposal, reviewer, lease)?;
         if risk["risk_state"] != "Reserved" {
             return Err("ETH fixture requires a fresh reserved approval".into());
@@ -97,13 +126,16 @@ impl FixtureExecution<'_> {
         let modeled = model::model(self.proposal, self.scenario)?;
         replay(NonZeroUsize::MIN, &modeled.records)?;
         storage::create(self.directory)?;
-        storage::publish(&self.directory.join("claim.json"), &self.claim(&risk))?;
+        storage::publish(
+            &self.directory.join("claim.json"),
+            &self.claim(&risk, review),
+        )?;
         let mut writer = JournalWriter::create(self.directory.join("journal.bin"))?;
         writer.append(&modeled.records[0])?;
         if stop == StopAfter::Claimed {
             return Err("fixture interruption after claim, before consumption".into());
         }
-        let consumed = consume(
+        let consumed = consume_inner(
             self.proposal,
             reviewer,
             lease,
@@ -120,7 +152,7 @@ impl FixtureExecution<'_> {
         }
         storage::publish(
             &self.directory.join("report.json"),
-            &self.report(&consumed, &modeled.value),
+            &self.report(&consumed, &modeled.value, review),
         )?;
         if stop == StopAfter::Report {
             // Even a full-fill fixture is interrupted before the final event.
@@ -131,12 +163,22 @@ impl FixtureExecution<'_> {
             return Err("fixture interruption after report and nonterminal prefix".into());
         }
         drop(writer);
-        self.recover(reviewer, lease)
+        self.recover_inner(reviewer, lease, review)
     }
 
     /// Recover an already retained report; never produce a second response,
     /// consume another approval, apply a ledger posting or release a hold.
     pub fn recover(&self, reviewer: &DurableReviewer, lease: &PortfolioLease) -> Result<Value> {
+        self.recover_inner(reviewer, lease, None)
+    }
+
+    pub(super) fn recover_inner(
+        &self,
+        reviewer: &DurableReviewer,
+        lease: &PortfolioLease,
+        review: Option<&Value>,
+    ) -> Result<Value> {
+        self.check_review(review)?;
         storage::directory(self.directory)?;
         let risk = inspect(self.proposal, reviewer, lease)?;
         if risk["risk_state"] != "Consumed" {
@@ -144,12 +186,12 @@ impl FixtureExecution<'_> {
         }
         let claim_path = self.directory.join("claim.json");
         let report_path = self.directory.join("report.json");
-        if storage::load(&claim_path)? != self.claim(&risk) {
+        if storage::load(&claim_path)? != self.claim(&risk, review) {
             return Err("retained ETH claim mismatch".into());
         }
         let report = storage::load(&report_path)?;
         let modeled = model::model(self.proposal, self.scenario)?;
-        if report != self.report(&risk, &modeled.value) {
+        if report != self.report(&risk, &modeled.value, review) {
             return Err("retained ETH report mismatch".into());
         }
         storage::sync(&claim_path)?;

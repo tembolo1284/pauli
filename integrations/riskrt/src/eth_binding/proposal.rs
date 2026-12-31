@@ -60,6 +60,12 @@ pub(super) struct Economics {
     pub available: u64,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct ReviewBinding {
+    pub diagnostic: String,
+    pub risk_inputs: String,
+}
+
 #[derive(Debug)]
 pub struct Proposal {
     pub(super) intent: OrderIntent,
@@ -73,6 +79,7 @@ pub struct Proposal {
     controls: Controls,
     market_policy: MarketPolicy,
     plan: Value,
+    pub(super) review: Option<ReviewBinding>,
 }
 
 impl Proposal {
@@ -81,6 +88,16 @@ impl Proposal {
         market: &Snapshot,
         inventory: &InventoryObservation,
         input: Inputs<'_>,
+    ) -> Result<Self> {
+        Self::build_inner(contract, market, inventory, input, None)
+    }
+
+    pub(super) fn build_inner(
+        contract: &SpotContract,
+        market: &Snapshot,
+        inventory: &InventoryObservation,
+        input: Inputs<'_>,
+        review: Option<ReviewBinding>,
     ) -> Result<Self> {
         let now = input.now_ms / 1000;
         let ttl = input
@@ -111,13 +128,18 @@ impl Proposal {
         };
         let order_id = id("pauli.eth-fixture-order.v1")?;
         let approval_id = id("pauli.eth-fixture-approval.v1")?;
-        let binding = json!({
+        let mut binding = json!({
             "schema": "pauli.eth-fixture-binding.v1",
             "logical_key": key, "order_id": order_id.as_str(), "approval_id": approval_id.as_str(),
             "valid_until": input.valid_until, "market": market, "inventory": inventory, "plan": plan,
             "market_policy": [input.market_policy.max_quote_age_ms, input.market_policy.max_round_trip_ms,
                 input.market_policy.max_future_skew_ms, u64::from(input.market_policy.max_spread_basis_points)],
         });
+        if let Some(r) = &review {
+            binding["preview_review"] = json!({
+                "diagnostic_sha256": r.diagnostic, "risk_inputs_sha256": r.risk_inputs,
+            });
+        }
         let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&binding)?));
         let identity = ExecutionIdentity::new(&digest, leg.as_str(), ETH_FIXTURE_PORTFOLIO)?;
         let spec = contract.instrument().clone();
@@ -149,6 +171,7 @@ impl Proposal {
             controls: input.controls,
             market_policy: input.market_policy,
             plan,
+            review,
         })
     }
 

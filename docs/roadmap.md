@@ -1241,3 +1241,41 @@ Existing BTC suites remain part of the offline check.
 
 Next: bind ETH fixture preview diagnostics to this execution admission
 and recovery path without enabling live orders.
+
+### Part 8A Batch 6 — Preview-bound ETH fixture admission
+
+Complete the offline ETH milestone by binding a verified fixture diagnostic,
+the exact full risk policy and snapshot (canonical riskrt codec digest), the
+independent settled/available inventory and the selected logical order and
+leg to the durable risk intent. Match all four preview order kinds, quantity,
+limit, side, reserve and exact notional. A buy must match the independent USD
+cash snapshot; a sell must match independent available base inventory.
+Preview diagnostics do not establish settled balances or authenticated
+provenance. Reject View-only captures here even if their digest is valid.
+
+The admission wrapper retains the same logical order/approval IDs across
+changed evidence, with a different fingerprint. After reservation require a
+new book, product/permission/account observations and inventory, with unchanged
+funding, economics, full reserved risk inputs and unexpired approval. Preflight
+the risk registry without mutation before creating a claim. The wrapper owns
+the bound proposal; generic fixture APIs refuse a preview-bound proposal.
+The exact admission receipt is part of the retained claim/report. Recovery
+uses the original admission time and observations, never a fresh submission,
+and requires the retained diagnostic and exact consumed risk evidence.
+
+Run `bash scripts/eth_preview_admission_demo.sh` for all four policy kinds,
+full/partial/zero fill outcomes, exact independent decimal checks, equal
+fresh-process recovery receipts, duplicate-refusal and ambiguous-prefix
+negative controls. Tests also refuse changed digest, account, inventory, book,
+risk inputs, expiry and tampered retained claims. Existing unbound fixtures
+and BTC interfaces retain their original scope.
+
+This closes Part 8A offline implementation **only after validation and
+publication**. No authenticated ETH preview or live submission is established.
+No ledger posting or risk reservation release is performed here. The existing
+$25 supervised BTC live pilot remains isolated. Verify authoritative live
+journal ownership and recovery before any separately authorized live test.
+Next: Part 8B SOL, then ADA, XRP and LINK under explicit product contracts;
+cross-asset acceptance, dated futures/perpetuals and multi-leg entry/exit
+strategies require independent risk and venue acceptance. Gate 4 stays open
+until Faraday completes the pinned distributed acceptance.
