@@ -1,5 +1,6 @@
 //! ETH-only synthetic reservation binding. No submission, posting or release.
 mod proposal;
+pub mod simulation;
 pub use proposal::{Controls, Inputs, Proposal};
 pub use riskrt_pauli::durable::eth_fixture::ETH_FIXTURE_PORTFOLIO;
 

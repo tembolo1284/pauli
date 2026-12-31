@@ -205,6 +205,10 @@ printf '\n=== ETH preview diagnostics (fixture only) ===\n'
 cargo test --offline --locked -p pauli-intent --example eth_preview_diagnostic
 bash scripts/eth_preview_diagnostic_demo.sh
 
+printf '\n=== Durable ETH execution and recovery simulation ===\n'
+
+bash scripts/eth_simulation_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \

@@ -1204,3 +1204,40 @@ Next: ETH synthetic execution, terminal recovery and preview-bound
 admission. Gate 6C will separately replace retained REST market
 observations with validated Maxwell quotes; preview and wallet scope
 checks remain independent.
+
+### Part 8A Batch 5 — Synthetic ETH execution and terminal evidence
+
+Exercise all four ETH limit policies against explicitly fictional arrival
+levels or later passive takers, not the retained public book's available
+liquidity. Each policy has full, partial and zero-fill cases. Use the
+fixture ETH tick and lot scales and a fictional 50 bp commission, checked
+against the existing 100 bp modeled allowance. Preserve gross principal,
+commission, net debit or credit, and exact fractional inventory including
+the original dust. These outcomes are not predictions of venue fills.
+
+The fixture lifecycle records a create-new claim, registration, durable
+single-use risk consumption, send-start marker and retained synthetic
+report. Recovery verifies the immutable reservation, exact report and
+bounded journal prefix before appending missing lifecycle events. A passive
+GTC remainder needs explicit fictional cancellation; IOC remainder is
+canceled at terminal. A missing report is never regenerated, and altered,
+torn or conflicting records are refused without repair. Existing terminal
+receipts are replayed identically.
+
+Hypothetical unused cash and unsold inventory are conserved through
+terminal cancellation. Actual riskrt coverage remains consumed and active:
+the receipt records reserved cash, held sell lots and pending buy lots.
+Pauli has not applied any real or paper ledger posting or released any
+durable reservation. Independent accounting admission and riskrt-owned
+atomic posting/release remain separate from terminal evidence. No live
+authority, authenticated transport or supervised cap changes are introduced.
+
+Run `bash scripts/eth_simulation_demo.sh` for 12 independent exact
+decimal settlement checks across fresh processes and refusal before
+consumption, after consumption, and after the durable send marker.
+Rust tests additionally check complete and interrupted recovery,
+duplicate attempts, altered receipts and malformed journal prefixes.
+Existing BTC suites remain part of the offline check.
+
+Next: bind ETH fixture preview diagnostics to this execution admission
+and recovery path without enabling live orders.
