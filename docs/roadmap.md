@@ -1113,3 +1113,47 @@ risk binding; durable ETH replay follows separately.
   negative controls. Gate 4 stays open pending integrated evidence.
 - Resume Part 8A ETH fixture preview/risk binding after compatibility
   is established. Live trading remains independently authorized.
+
+### Part 8A Batch 3 — Fixture ETH risk binding and recovery
+
+Bind all four product-scoped ETH policies to an independently retained
+synthetic contract, exact economics, a stable logical identity and the
+riskrt durable registry. A separate reserved fixture portfolio and
+adapter enforce ETH identity, increment and minimum checks. The existing
+BTC adapters and live routes are unchanged.
+
+Require a scoped lease, matching inventory and fee assumptions, fresh
+observations and exact agreement between the planner and riskrt.
+Reservations retain cash for buys and available settled lots for sells.
+Single-use consumption rechecks the original approval and refreshed
+observations; changed book, inventory or contract evidence is refused
+rather than silently repriced. A recovered receipt does not release a
+hold, create an order payload or authorize a send.
+
+Run `bash scripts/eth_risk_binding_demo.sh` for all four policies,
+fresh-process reservation/consumption replay and duplicate refusal.
+These are synthetic test quantities, never authenticated ETH product
+specifications or a live execution permit.
+
+Next: ETH View-only preview and evidence binding, then durable execution
+and terminal replay. Independently verify the existing supervised BTC
+path before any new live authorization.
+
+### Subsequent product and strategy milestones (planned)
+
+- 8B: SOL-USD; 8C: ADA-USD; 8D: XRP-USD; 8E: LINK-USD.
+- 8F: multi-asset spot acceptance and portfolio-wide hold/settlement
+  isolation. Each asset must independently pass metadata, policy, risk,
+  preview and recovery checks before consideration for live enablement.
+- 9: derivative execution contracts, dated futures and perpetuals,
+  collateral, funding, contract sizing, expiries and terminal settlement.
+- Follow-on: Dirac-led entry/exit packages, protective orders and
+  multi-leg spot/derivative spreads. Pauli must persist order and
+  dependency identities, partial fills, cancel/replace races and
+  uncertain hedge states; riskrt owns reservations and exposure limits.
+  A contingent exit must never sell more than confirmed available
+  inventory or create an unapproved position. Venue-native and
+  locally managed contingencies need distinct failure/recovery proofs.
+
+Venue eligibility, product availability and live execution authorization
+are separately established; none is implied by fixture tests.

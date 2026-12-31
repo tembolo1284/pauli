@@ -196,6 +196,10 @@ printf '\n=== Offline product-scoped spot policies ===\n'
 
 bash scripts/spot_policy_demo.sh
 
+printf '\n=== Durable ETH risk binding (fixture only) ===\n'
+
+bash scripts/eth_risk_binding_demo.sh
+
 printf '\n=== Python regression tests ===\n'
 
 python3 -m unittest discover \
