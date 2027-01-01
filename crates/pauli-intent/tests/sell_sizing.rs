@@ -440,4 +440,27 @@ mod previews {
             assert!(check(&d, &sample(&d)).unwrap().estimated_net().is_some());
         }
     }
+
+    #[test]
+    fn synthetic_btc_fee_deductions() {
+        let mut x = case(P::Btc);
+        x.snap.book.ask_price = "50000.00".into();
+        x.snap.book.bid_price = "49999.99".into();
+        for (k, bps) in [(PostOnlyAtAsk, 50), (MarketIoc, 90)] {
+            let d = plan(&x, k, ID).unwrap();
+            let gross = d.sizing().estimated_gross_usd;
+            let fee = gross.with_buffer(bps).unwrap().checked_sub(gross).unwrap();
+            let net = gross.checked_sub(fee).unwrap();
+            let mut reply = sample(&d);
+            reply["commission_total"] = json!(fee.to_string());
+            reply["order_total"] = json!(net.to_string());
+            assert_eq!(check(&d, &reply).unwrap().estimated_net(), Some(net));
+            reply["order_total"] = json!(
+                net.checked_add(D::parse("0.000000000000000001").unwrap())
+                    .unwrap()
+                    .to_string()
+            );
+            assert_eq!(check(&d, &reply).unwrap().estimated_net(), None);
+        }
+    }
 }

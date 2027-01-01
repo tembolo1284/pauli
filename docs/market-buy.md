@@ -78,3 +78,24 @@ average price can receive a separate rounded diagnostic inside half of
 Tests use fictional responses. No automated preview, repricing, submission,
 retry or change to risk limits. A new View-only observation requires a
 separate decision. Reconcile any future BTC execution before deciding on ETH.
+
+## BTC market buy paper reservation (9C.1)
+
+Run `cargo test --locked --offline -p pauli-submit --test market_drill`.
+Use one new private test directory per independent trial. Supply only
+fictional data. The paper USD wallet, portfolio and times are test inputs.
+The checksums detect inconsistent evidence. They cannot authenticate
+it, prevent directory rollback or coordinate different journal copies.
+
+Exercise a USD 40 principal with a USD 40.36 quote under the existing
+USD 40.40 funding model. Preserve the USD 25 supervised pilot ceiling.
+Require a valid BTC book, single unheld USD wallet, displayed ask depth,
+and an estimate inside the spread inclusive. The second observation must
+have a distinct preview ID, later wallet and venue clocks, unchanged ask,
+cash and product terms, and arrive within five seconds of the first review.
+These conservative rehearsal checks do not place a price limit on a market
+order. The quote and commission are fixture assumptions, never standing rates.
+
+One consumption retains the full simulated hold. Recovery revalidates the
+evidence and parent link. This drill has no riskrt approval, actual reservation,
+release, credentials, live claims, venue requests or execution capability.

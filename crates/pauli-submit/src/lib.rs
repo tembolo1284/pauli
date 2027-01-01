@@ -13,6 +13,7 @@ pub mod execution;
 pub mod final_checks;
 pub mod guard;
 pub mod inspection;
+pub mod market_drill;
 pub mod monitor;
 pub mod pilot;
 pub mod plan;
