@@ -196,3 +196,116 @@ fn never_double_count_usd_or_fall_back_to_usdc() {
     rows[0].available = "90.899999999999999999".into();
     assert!(check_funding(&pair, ID, &rows).is_err());
 }
+
+use pauli_intent::market_preview::Pattern::*;
+use serde_json::{Value, json};
+
+fn sample() -> Value {
+    json!({"preview_id":"fictional","is_max":false,"errs":[],"warning":[],
+        "quote_size":"40","base_size":"0.001","est_average_filled_price":"40000",
+        "order_total":"40.20","commission_total":"0.20"})
+}
+
+#[test]
+fn market_probe_body_is_quote_only() {
+    for (p, usd) in [(P::Btc, "40.00"), (P::Eth, "50.00")] {
+        let b = plan(p, usd, rules(p)).unwrap();
+        let probe = b.probe(ID).unwrap();
+        assert_eq!(
+            serde_json::to_value(&probe).unwrap(),
+            json!({
+                "product_id":p.product_id(),"side":"BUY",
+                "order_configuration":{"market_market_ioc":{"quote_size":usd}}
+            })
+        );
+        assert!(b.probe("bad").is_err());
+    }
+    for (p, x) in [(P::Eth, "40"), (P::Btc, "50"), (P::Btc, "40.01")] {
+        assert!(plan(p, x, rules(p)).unwrap().probe(ID).is_err());
+    }
+}
+
+#[test]
+fn commission_relationships_are_observations_only() {
+    let btc = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    let probe = btc.probe(ID).unwrap();
+    let read = |v: &Value| {
+        let o = probe.fixture(v.to_string().as_bytes()).unwrap();
+        assert!(o.is_fixture());
+        btc.diagnose(ID, &o).unwrap()
+    };
+    let mut v = sample();
+    assert_eq!(read(&v), FeeAdded);
+    v["order_total"] = json!("40");
+    assert_eq!(read(&v), Inconclusive);
+    v["base_size"] = json!("0.000995");
+    assert_eq!(read(&v), FeeIncluded);
+    v["quote_size"] = json!("39.80");
+    assert_eq!(read(&v), FeeIncluded);
+    v["base_size"] = json!("0.001");
+    v["quote_size"] = json!("40");
+    v["commission_total"] = json!("0");
+    assert_eq!(read(&v), Inconclusive);
+}
+
+#[test]
+fn reject_cross_scope_market_preview() {
+    let b = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    let probe = b.probe(ID).unwrap();
+    let o = probe.fixture(sample().to_string().as_bytes()).unwrap();
+    let eth = plan(P::Eth, "50", rules(P::Eth)).unwrap();
+    assert!(eth.diagnose(ID, &o).is_err());
+    assert!(
+        b.diagnose("11111111-1111-4111-8111-111111111112", &o)
+            .is_err()
+    );
+    let wrong = plan(P::Btc, "40.01", rules(P::Btc)).unwrap();
+    assert!(wrong.diagnose(ID, &o).is_err());
+    let mut v = sample();
+    v["base_size"] = json!("0.02");
+    v["est_average_filled_price"] = json!("2500");
+    v["order_total"] = json!("50.20");
+    v["quote_size"] = json!("50");
+    let q = eth.probe(ID).unwrap();
+    let o = q.fixture(v.to_string().as_bytes()).unwrap();
+    assert_eq!(eth.diagnose(ID, &o).unwrap(), FeeAdded);
+}
+
+#[test]
+fn refuse_dirty_market_previews_and_preserve_digits() {
+    let b = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    let probe = b.probe(ID).unwrap();
+    let rejects = |s: &str| match probe.fixture(s.as_bytes()) {
+        Err(_) => true,
+        Ok(o) => b.diagnose(ID, &o).is_err(),
+    };
+    for (key, bad) in [
+        ("errs", json!(["error"])),
+        ("warning", json!(["warn"])),
+        ("preview_id", json!(" ")),
+        ("is_max", json!(true)),
+        ("base_size", json!("0")),
+        ("commission_total", json!("1e-2")),
+        ("order_total", json!(null)),
+        ("side", json!("SELL")),
+        ("product_id", json!("ETH-USD")),
+    ] {
+        let mut v = sample();
+        v[key] = bad;
+        assert!(rejects(&v.to_string()));
+    }
+    let mut v = sample();
+    v.as_object_mut().unwrap().remove("warning");
+    assert!(rejects(&v.to_string()));
+    let s = sample().to_string();
+    assert!(rejects(&s.replace("{", "{\"errs\":[],")));
+    let raw = s
+        .replace("\"0.20\"", "0.400000000000000001")
+        .replace("\"40.20\"", "40.400000000000000001");
+    let o = probe.fixture(raw.as_bytes()).unwrap();
+    assert_eq!(
+        o.reply().commission_total.as_deref(),
+        Some("0.400000000000000001")
+    );
+    assert!(rejects(&raw));
+}

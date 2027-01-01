@@ -14,6 +14,7 @@ pub mod identity;
 pub mod intent;
 pub mod ioc_preview;
 pub mod market;
+pub mod market_preview;
 pub mod passive_preview;
 pub mod preflight;
 pub mod preparation;

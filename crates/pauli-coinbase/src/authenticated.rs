@@ -37,6 +37,7 @@ const MAX_ACCOUNTS: usize = 25_000;
 
 pub mod eth;
 pub mod ioc;
+pub mod market_buy;
 pub mod sell;
 
 pub struct ReadOnlyClient {
