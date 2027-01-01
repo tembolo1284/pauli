@@ -79,6 +79,18 @@ impl ExactDecimal {
         self.coefficient == 0
     }
 
+    /// Whole steps below and above the amount, inclusive at exact multiples.
+    pub(crate) fn ratio_bounds(self, step: Self) -> Result<(u64, u64), IntentError> {
+        if step.is_zero() {
+            return Err(failure("zero unit value"));
+        }
+        let scale = self.scale.max(step.scale);
+        let n = align(self.coefficient, scale - self.scale)?;
+        let d = align(step.coefficient, scale - step.scale)?;
+        let count = |x| u64::try_from(x).map_err(|_| failure("lot count overflow"));
+        Ok((count(n / d)?, count(n.div_ceil(d))?))
+    }
+
     pub fn checked_add(self, other: Self) -> Result<Self, IntentError> {
         let scale = self.scale.max(other.scale);
         let left = align(self.coefficient, scale - self.scale)?;

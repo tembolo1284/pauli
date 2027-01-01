@@ -126,22 +126,7 @@ impl Snapshot {
                 return Err(failure("displayed size must be positive whole lots"));
             }
         }
-        if inventory.product_id != p.product_id
-            || inventory.base_currency != p.base_currency_id
-            || !inventory.complete_and_idle
-            || now_ms
-                .checked_sub(inventory.observed_at_ms)
-                .is_none_or(|age| age > policy.max_quote_age_ms)
-        {
-            return Err(failure(
-                "inventory observation invalid, stale or out of scope",
-            ));
-        }
-        let settled = D::parse(&inventory.settled_base)?;
-        let available = D::parse(&inventory.available_base)?;
-        if available.compare(settled)?.is_gt() {
-            return Err(failure("available inventory exceeds settled inventory"));
-        }
+        let (settled, available) = checked_inventory(inventory, p, now_ms, policy)?;
         let available_lots = available.floor_units(lot)?;
         let requested = D::parse(controls.base_size)?;
         let quantity = requested.floor_units(lot)?;
@@ -249,4 +234,29 @@ impl Snapshot {
             submission_requests: 0,
         })
     }
+}
+
+pub(super) fn checked_inventory(
+    inventory: &InventoryObservation,
+    p: &pauli_coinbase::PublicProduct,
+    now_ms: u64,
+    policy: MarketPolicy,
+) -> Result<(D, D), IntentError> {
+    if inventory.product_id != p.product_id
+        || inventory.base_currency != p.base_currency_id
+        || !inventory.complete_and_idle
+        || now_ms
+            .checked_sub(inventory.observed_at_ms)
+            .is_none_or(|age| age > policy.max_quote_age_ms)
+    {
+        return Err(failure(
+            "inventory observation invalid, stale or out of scope",
+        ));
+    }
+    let settled = D::parse(&inventory.settled_base)?;
+    let available = D::parse(&inventory.available_base)?;
+    if available.compare(settled)?.is_gt() {
+        return Err(failure("available inventory exceeds settled inventory"));
+    }
+    Ok((settled, available))
 }
