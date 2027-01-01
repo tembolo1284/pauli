@@ -21,3 +21,22 @@ against the quote maximum and the resulting size against the base maximum.
 
 The examples use fictional prices, grids and balances. Market proceeds,
 fees and fills remain unknown. No order, preview or approval is produced.
+
+## Ten-dollar sell preview diagnostics (9B.2)
+
+`SpotPlanning::sell_diagnostic` repeats sizing with a $10 gross target.
+It accepts BTC-USD or ETH-USD. A native market IOC sends only base size
+inside its configuration. A post-only GTC also sends the observed ask
+and post_only=true. The portfolio stays local and the View-only client
+rechecks its scope before preview. Neither route creates an order ID.
+
+Inspect each response against its originating probe. Require a clean,
+full-size estimate and the exact ask for post-only. Calculate gross
+from returned base and average price. The 100 bp fee allowance is a
+diagnostic ceiling. Fixtures use invented commissions.
+
+Report a possible net only when the quote equals gross and the positive
+commission plus order_total equals gross exactly. A total equal to gross
+or inconclusive arithmetic produces no net. Never infer fee currency,
+fills or sellable inventory from this result. A live observation requires
+separate permission and fresh wallet, scope and market checks.

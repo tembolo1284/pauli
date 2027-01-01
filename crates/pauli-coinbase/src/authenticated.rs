@@ -39,6 +39,7 @@ pub mod eth;
 pub mod ioc;
 pub mod market_buy;
 pub mod sell;
+pub mod sized_sell;
 
 pub struct ReadOnlyClient {
     http: Client,

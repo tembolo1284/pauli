@@ -233,3 +233,211 @@ fn another_sell_needs_free_inventory() {
         .to_string();
     assert!(x.size("10", MarketIoc).is_err());
 }
+
+mod previews {
+    use super::*;
+    use pauli_intent::market::spot_policy::sell_diagnostic::{
+        Estimate, Relation::*, SellDiagnostic,
+    };
+    use serde_json::{Value, json};
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn plan(x: &Case, k: SellStyle, id: &str) -> Result<SellDiagnostic, IntentError> {
+        let c = SpotContract::from_public(P::parse(&x.snap.product.product_id)?, &x.snap.product)?;
+        SpotPlanning::new(&c, &x.snap, 1200, POLICY)?.sell_diagnostic(&x.rules, &x.inventory, k, id)
+    }
+
+    fn sample(d: &SellDiagnostic) -> Value {
+        let s = d.sizing();
+        let fee = if s.limit_usd.is_some() {
+            "0.02"
+        } else {
+            "0.07"
+        };
+        let net = s
+            .estimated_gross_usd
+            .checked_sub(D::parse(fee).unwrap())
+            .unwrap();
+        json!({"preview_id":"synthetic","is_max":false,"errs":[],"warning":[],
+        "product_id":s.product.product_id(),"side":"SELL","base_size":s.base.to_string(),
+        "est_average_filled_price":s.reference_usd.to_string(),"quote_size":s.estimated_gross_usd.to_string(),
+        "commission_total":fee,"order_total":net.to_string()})
+    }
+
+    fn check(d: &SellDiagnostic, v: &Value) -> Option<Estimate> {
+        let o = d.probe().fixture(v.to_string().as_bytes()).ok()?;
+        d.inspect(&o).ok()
+    }
+
+    #[test]
+    fn four_ten_dollar_previews() {
+        for (p, base, ask) in [
+            (P::Btc, "0.00021313", "46918.00"),
+            (P::Eth, "0.002856", "3500.15"),
+        ] {
+            for k in [MarketIoc, PostOnlyAtAsk] {
+                let d = plan(&case(p), k, ID).unwrap();
+                let cfg = match k {
+                    MarketIoc => json!({"market_market_ioc":{"base_size":base}}),
+                    PostOnlyAtAsk => {
+                        json!({"limit_limit_gtc":{"base_size":base,"limit_price":ask,"post_only":true}})
+                    }
+                };
+                assert_eq!(
+                    serde_json::to_value(d.probe()).unwrap(),
+                    json!({"product_id":p.product_id(),"side":"SELL","order_configuration":cfg})
+                );
+                assert_eq!(d.sizing().target_usd, D::parse("10").unwrap());
+                let r = check(&d, &sample(&d)).unwrap();
+                assert!(r.fixture);
+                assert_eq!(r.relation, TotalPlusFeeEqualsGross);
+                assert_eq!(
+                    r.estimated_net().unwrap().checked_add(r.fee).unwrap(),
+                    r.gross
+                );
+                println!(
+                    "Synthetic {p:?} {k:?} | base {base} | gross {} | fee {} | net {}",
+                    r.gross, r.fee, r.total
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn separate_decisions_are_not_interchangeable() {
+        let d = plan(&case(P::Btc), MarketIoc, ID).unwrap();
+        let o = d
+            .probe()
+            .fixture(sample(&d).to_string().as_bytes())
+            .unwrap();
+        for other in [
+            plan(&case(P::Btc), MarketIoc, ID),
+            plan(&case(P::Btc), PostOnlyAtAsk, ID),
+            plan(&case(P::Eth), MarketIoc, ID),
+            plan(
+                &case(P::Btc),
+                MarketIoc,
+                "22222222-2222-4222-8222-222222222222",
+            ),
+        ] {
+            assert!(other.unwrap().inspect(&o).is_err());
+        }
+    }
+
+    #[test]
+    fn sizing_is_rechecked() {
+        let mut x = case(P::Eth);
+        assert!(plan(&x, MarketIoc, "bad").is_err());
+        x.snap.book.bid_size = "0.000002".into();
+        assert!(plan(&x, MarketIoc, ID).is_err());
+        assert!(plan(&x, PostOnlyAtAsk, ID).is_ok());
+        x.inventory.complete_and_idle = false;
+        assert!(plan(&x, PostOnlyAtAsk, ID).is_err());
+        x.inventory.complete_and_idle = true;
+        x.inventory.available_base = "0.0001".into();
+        assert!(plan(&x, PostOnlyAtAsk, ID).is_err());
+    }
+
+    #[test]
+    fn unclean_or_partial_replies_fail() {
+        let d = plan(&case(P::Eth), PostOnlyAtAsk, ID).unwrap();
+        for (k, v) in [
+            ("product_id", json!("BTC-USD")),
+            ("side", json!("BUY")),
+            ("errs", json!(["bad"])),
+            ("warning", json!(["warn"])),
+            ("is_max", json!(true)),
+            ("preview_id", json!(" ")),
+            ("preview_id", json!("x".repeat(129))),
+            ("base_size", json!("0.002854")),
+            ("est_average_filled_price", json!("3500.10")),
+            ("quote_size", json!("0")),
+            ("commission_total", json!("0.1")),
+            ("order_total", json!("0")),
+        ] {
+            let mut r = sample(&d);
+            r[k] = v;
+            assert!(check(&d, &r).is_none(), "{k}");
+        }
+    }
+
+    #[test]
+    fn missing_or_duplicate_fields_fail() {
+        let d = plan(&case(P::Btc), MarketIoc, ID).unwrap();
+        for k in [
+            "errs",
+            "warning",
+            "preview_id",
+            "is_max",
+            "base_size",
+            "quote_size",
+            "commission_total",
+            "order_total",
+            "est_average_filled_price",
+        ] {
+            let mut r = sample(&d);
+            r.as_object_mut().unwrap().remove(k);
+            assert!(check(&d, &r).is_none(), "{k}");
+        }
+        let mut r = sample(&d);
+        r["errors"] = json!([]);
+        assert!(check(&d, &r).is_none());
+        assert!(d.probe().fixture(&vec![b' '; 1048577]).is_err());
+    }
+
+    #[test]
+    fn no_net_from_ambiguous_totals() {
+        let d = plan(&case(P::Btc), MarketIoc, ID).unwrap();
+        let mut r = sample(&d);
+        r["order_total"] = r["quote_size"].clone();
+        let e = check(&d, &r).unwrap();
+        assert_eq!(e.relation, TotalEqualsGross);
+        assert_eq!(e.estimated_net(), None);
+        for (k, x) in [
+            ("quote_size", "9.999631208700000001"),
+            ("commission_total", "0"),
+            ("order_total", "9.929631208700000001"),
+        ] {
+            let mut r = sample(&d);
+            r[k] = json!(x);
+            let e = check(&d, &r).unwrap();
+            assert_eq!(e.relation, Inconclusive);
+            assert_eq!(e.estimated_net(), None);
+        }
+    }
+
+    #[test]
+    fn market_uses_observed_average_and_exact_fee_bounds() {
+        let d = plan(&case(P::Btc), MarketIoc, ID).unwrap();
+        let mut r = sample(&d);
+        r["est_average_filled_price"] = json!("46000");
+        r["quote_size"] = json!("9.80398");
+        r["commission_total"] = json!("0.0980398");
+        r["order_total"] = json!("9.7059402");
+        let e = check(&d, &r).unwrap();
+        assert_eq!(e.estimated_net(), Some(D::parse("9.7059402").unwrap()));
+        let raw = r
+            .to_string()
+            .replace("\"0.0980398\"", "0.098039800000000001");
+        assert!(
+            d.inspect(&d.probe().fixture(raw.as_bytes()).unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn spread_changes_whole_lot_size() {
+        let mut x = case(P::Btc);
+        x.snap.book.bid_price = "49999.99".into();
+        x.snap.book.ask_price = "50000.01".into();
+        for (style, key, size) in [
+            (PostOnlyAtAsk, "limit_limit_gtc", "0.00019999"),
+            (MarketIoc, "market_market_ioc", "0.00020000"),
+        ] {
+            let d = plan(&x, style, ID).unwrap();
+            let wire = serde_json::to_value(d.probe()).unwrap();
+            assert_eq!(wire["order_configuration"][key]["base_size"], size);
+            assert!(check(&d, &sample(&d)).unwrap().estimated_net().is_some());
+        }
+    }
+}

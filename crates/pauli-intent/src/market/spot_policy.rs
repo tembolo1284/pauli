@@ -121,4 +121,5 @@ impl<'a> SpotPlanning<'a> {
 }
 
 pub mod market_buy;
+pub mod sell_diagnostic;
 pub mod sell_sizing;
