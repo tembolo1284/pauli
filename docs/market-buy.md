@@ -45,3 +45,18 @@ nor a View-only preview grants trading authority. Do not gross up or retry.
 Run the synthetic checks with
 `cargo test --offline --locked -p pauli-intent --test market_buy`.
 No live mode is invoked by the tests.
+
+## Inclusive fee hypothesis (Part 9A.3)
+
+For an inconclusive observation, test_inclusive_fee tests a caller-supplied
+whole basis point rate up to the existing planning allowance. It requires
+an exact total matching the original probe, a smaller quote with 15 decimal
+places after trimming trailing zeros, and an exact proportional commission.
+Both estimated base times price and total divided by one plus the rate must
+round to the same quote at 15 places. Midpoint ties fail. This model
+describes a possible rounding relationship only.
+
+The result is a hypothetical debit for the original principal. It cannot
+change the principal, select a rate, issue a probe, or approve a cost.
+The original diagnosis, wire allowlist and exact check_cost remain unchanged.
+The tests use synthetic sizes and prices. No account data is required.

@@ -309,3 +309,104 @@ fn refuse_dirty_market_previews_and_preserve_digits() {
     );
     assert!(rejects(&raw));
 }
+
+fn rounded(q: &str, fee: &str, size: &str, price: &str, total: &str) -> Value {
+    json!({"preview_id":"synthetic","is_max":false,"errs":[],"warning":[],
+        "quote_size":q,"base_size":size,"est_average_filled_price":price,
+        "order_total":total,"commission_total":fee})
+}
+
+#[test]
+fn fee_hypotheses_leave_principal_and_cost_checks_exact() {
+    for (p, usd, q, f, s, a, bps, model) in [
+        (
+            P::Btc,
+            "40",
+            "39.643211100099108",
+            "0.356788899900891972",
+            "0.001",
+            "39643.21110009910801",
+            90,
+            "40.36",
+        ),
+        (
+            P::Eth,
+            "50",
+            "49.554013875123885",
+            "0.445986124876114965",
+            "0.025",
+            "1982.16055500495539",
+            90,
+            "50.45",
+        ),
+        (
+            P::Btc,
+            "40",
+            "39.800995024875622",
+            "0.199004975124378110",
+            "0.001",
+            "39800.995024875622",
+            50,
+            "40.2",
+        ),
+    ] {
+        let b = plan(p, usd, rules(p)).unwrap();
+        let probe = b.probe(ID).unwrap();
+        let v = rounded(q, f, s, a, usd);
+        let o = probe.fixture(v.to_string().as_bytes()).unwrap();
+        assert_eq!(b.diagnose(ID, &o).unwrap(), Inconclusive);
+        assert_eq!(
+            b.test_inclusive_fee(ID, &o, bps)
+                .unwrap()
+                .unwrap()
+                .to_string(),
+            model
+        );
+        assert!(b.check_cost(p.product_id(), "USD", q, f, usd).is_err());
+        assert!(plan(p, model, rules(p)).unwrap().probe(ID).is_err());
+        for wrong in [0, bps - 1, bps + 1, 101, u32::MAX] {
+            assert_eq!(b.test_inclusive_fee(ID, &o, wrong).unwrap(), None);
+        }
+        assert!(b.test_inclusive_fee("bad", &o, bps).is_err());
+    }
+}
+
+#[test]
+fn refuse_ties_drift_and_dirty_fee_evidence() {
+    let b = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    let probe = b.probe(ID).unwrap();
+    let v = rounded(
+        "39.643211100099108",
+        "0.356788899900891972",
+        "0.001",
+        "39643.211100099108",
+        "40",
+    );
+    let read = |v: &Value| {
+        let o = probe.fixture(v.to_string().as_bytes()).unwrap();
+        b.test_inclusive_fee(ID, &o, 90)
+    };
+    assert!(read(&v).unwrap().is_some());
+    for (k, x) in [
+        ("est_average_filled_price", "39643.2111000991085"),
+        ("est_average_filled_price", "39643.2111000991075"),
+        ("commission_total", "0.356788899900891973"),
+        ("quote_size", "39.6432111000991081"),
+        ("order_total", "40.000000000000000001"),
+    ] {
+        let mut bad = v.clone();
+        bad[k] = json!(x);
+        assert_eq!(read(&bad).unwrap(), None);
+    }
+    let shifted = rounded(
+        "39.643211100099109",
+        "0.356788899900891981",
+        "0.001",
+        "39643.211100099109",
+        "40",
+    );
+    assert_eq!(read(&shifted).unwrap(), None);
+    let mut bad = v;
+    bad["warning"] = json!(["warning"]);
+    assert!(read(&bad).is_err());
+}
