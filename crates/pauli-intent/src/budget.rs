@@ -100,7 +100,7 @@ impl OfflineBudget {
     }
 }
 
-fn parse_usd_cents(text: &str) -> Result<u64, IntentError> {
+pub(crate) fn parse_usd_cents(text: &str) -> Result<u64, IntentError> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
 
     if whole.is_empty()
@@ -207,6 +207,6 @@ fn size_budget(
     })
 }
 
-fn usd_cents(cents: u64) -> Result<ExactDecimal, IntentError> {
+pub(crate) fn usd_cents(cents: u64) -> Result<ExactDecimal, IntentError> {
     ExactDecimal::parse(&format!("{}.{:02}", cents / 100, cents % 100))
 }

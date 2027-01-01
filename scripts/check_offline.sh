@@ -195,6 +195,7 @@ bash scripts/spot_contract_demo.sh
 printf '\n=== Offline product-scoped spot policies ===\n'
 
 bash scripts/spot_policy_demo.sh
+cargo run --quiet --locked --offline -p pauli-intent --example market_buy -- --offline
 
 printf '\n=== Durable ETH risk binding (fixture only) ===\n'
 

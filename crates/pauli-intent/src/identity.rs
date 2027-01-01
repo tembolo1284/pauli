@@ -47,7 +47,7 @@ impl ExecutionIdentity {
     }
 }
 
-fn valid_uuid(value: &str) -> bool {
+pub(crate) fn valid_uuid(value: &str) -> bool {
     if value.len() != 36 {
         return false;
     }
