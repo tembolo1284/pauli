@@ -1,5 +1,6 @@
 //! Single BTC market-buy rehearsal in an isolated paper directory.
 //! No trading authority, riskrt ledger updates, or order transport.
+pub mod bound;
 use crate::{SubmitError, account_lock::PortfolioLease, failure, hash_value, write_new};
 use pauli_intent::{
     context::BalanceEvidence,

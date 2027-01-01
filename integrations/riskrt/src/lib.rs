@@ -4,6 +4,7 @@
 
 pub mod eth_binding;
 pub mod ioc_binding;
+pub mod market_binding;
 pub mod policy_binding;
 pub mod preview_authorization;
 pub mod sell_binding;

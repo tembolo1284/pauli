@@ -99,3 +99,32 @@ order. The quote and commission are fixture assumptions, never standing rates.
 One consumption retains the full simulated hold. Recovery revalidates the
 evidence and parent link. This drill has no riskrt approval, actual reservation,
 release, credentials, live claims, venue requests or execution capability.
+
+## BTC portfolio rehearsal (9C.2)
+
+Run `cargo test --locked --offline --manifest-path integrations/riskrt/Cargo.toml --test market_binding`.
+Use synthetic frames and one private, intact directory per trial. Pauli
+checks the 9C.1 preview. Riskrt summarizes current and hypothetical
+portfolio exposure. The adapter enforces enabled policy, exact product
+units, matched USD cents rounded down, mark bands and limits, including
+unavailable inventory. All configured assets must be present. Input
+completeness and independence of marks are caller assertions.
+
+Stress the full 4,036 cent quote at the lower edge of the mark band,
+rounding price down and lots up. Value that quantity and existing BTC
+at the upper edge rounded up. The 4,040 cent simulated hold is separate.
+At a synthetic USD 50,000 mark and 100 bp band this gives 81,536 lots
+and 4,118 cents of stressed exposure. These prices and quantities are
+scenario inputs only. A market fill may exceed the modeled range.
+
+Reserve and consume use the same no-replace paths and portfolio lease
+as 9C.1 with a distinct record schema. Include the risk evidence and
+bind the second record to the entire first record. Require a later
+snapshot version and second, a fresh replay within both deadlines and
+stable policy, inventory and cash. Recover by supplying the original
+frames. Missing expected files, altered inputs or an unexpected use
+block recovery. The directory alone cannot detect rollback or copying.
+
+This creates no riskrt approval, ledger hold, prepared order, submission
+or release. The riskrt SpotOrder contract requires lots and limit ticks.
+A quote-only market order needs separate native support before live use.
