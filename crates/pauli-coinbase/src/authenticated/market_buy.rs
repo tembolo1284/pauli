@@ -3,7 +3,7 @@ use super::{ReadOnlyClient, failure, ioc::decimal_text, valid_portfolio_id};
 use crate::CoinbaseError;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq, Eq)]
 pub struct Probe {
     #[serde(skip)]
     scope: String,
@@ -13,11 +13,11 @@ pub struct Probe {
     side: &'static str,
     order_configuration: Config,
 }
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq, Eq)]
 struct Config {
     market_market_ioc: Quote,
 }
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq, Eq)]
 struct Quote {
     quote_size: &'static str,
 }
@@ -43,8 +43,25 @@ impl Probe {
         })
     }
 
+    /// Two explicit test pairs. Keep the principal as local metadata.
+    pub fn adjusted(
+        product: &str,
+        principal: u64,
+        wire: u64,
+        scope: &str,
+    ) -> Result<Self, CoinbaseError> {
+        let mut p = Self::new(product, principal, scope)?;
+        p.order_configuration.market_market_ioc.quote_size = match (product, wire) {
+            ("BTC-USD", 4036) => "40.36",
+            ("ETH-USD", 5045) => "50.45",
+            _ => return Err(failure("unsupported adjusted preview quote")),
+        };
+        Ok(p)
+    }
+
+    /// Original probes only. Scope and serialized amount must both match.
     pub fn matches(&self, product: &str, cents: u64, scope: &str) -> bool {
-        self.product_id == product && self.cents == cents && self.scope == scope
+        Self::new(product, cents, scope).is_ok_and(|p| p == *self)
     }
 
     pub fn fixture(&self, bytes: &[u8]) -> Result<Observation<'_>, CoinbaseError> {

@@ -410,3 +410,126 @@ fn refuse_ties_drift_and_dirty_fee_evidence() {
     bad["warning"] = json!(["warning"]);
     assert!(read(&bad).is_err());
 }
+
+#[test]
+fn adjusted_quotes_preserve_principal_and_funding() {
+    for (p, x, w, wire, f, s, a) in [
+        (P::Btc, "40", 4036, "40.36", "0.36", "0.001", "40000"),
+        (P::Eth, "50", 5045, "50.45", "0.45", "0.025", "2000"),
+    ] {
+        let b = plan(p, x, rules(p)).unwrap();
+        let probe = b.adjusted_probe(ID, w).unwrap();
+        let original = b.probe(ID).unwrap();
+        assert!(original.matches(p.product_id(), b.principal_cents(), ID));
+        assert!(!probe.matches(p.product_id(), b.principal_cents(), ID));
+        assert_eq!(
+            serde_json::to_value(&probe).unwrap(),
+            json!({"product_id":p.product_id(),"side":"BUY",
+            "order_configuration":{"market_market_ioc":{"quote_size":wire}}})
+        );
+        let v = rounded(x, f, s, a, wire).to_string();
+        let o = probe.fixture(v.as_bytes()).unwrap();
+        assert!(o.is_fixture());
+        assert_eq!(
+            b.diagnose_adjusted(ID, w, &o).unwrap(),
+            pauli_intent::market_preview::AdjustedEstimate::Exact
+        );
+        assert!(b.diagnose(ID, &o).is_err());
+        assert!(
+            b.diagnose_adjusted(ID, w, &original.fixture(v.as_bytes()).unwrap())
+                .is_err()
+        );
+        assert!(
+            b.diagnose_adjusted("11111111-1111-4111-8111-111111111112", w, &o)
+                .is_err()
+        );
+        assert_eq!(
+            b.modeled_debit_cents(),
+            if p == P::Btc { 4040 } else { 5050 }
+        );
+    }
+}
+
+#[test]
+fn adjusted_quote_checks_product_grid_and_ceiling() {
+    let b = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    for w in [0, 4000, 4035, 4037, 4040, 4041, 5045, u64::MAX] {
+        assert!(b.adjusted_probe(ID, w).is_err());
+    }
+    assert!(b.adjusted_probe("bad", 4036).is_err());
+    assert!(
+        plan(P::Eth, "50", rules(P::Eth))
+            .unwrap()
+            .adjusted_probe(ID, 4036)
+            .is_err()
+    );
+    assert!(
+        plan(P::Btc, "40.01", rules(P::Btc))
+            .unwrap()
+            .adjusted_probe(ID, 4036)
+            .is_err()
+    );
+    let mut q = rules(P::Btc);
+    q.quote_increment = "0.05";
+    assert!(
+        plan(P::Btc, "40", q)
+            .unwrap()
+            .adjusted_probe(ID, 4036)
+            .is_err()
+    );
+    q.quote_increment = "0.000000000000000001";
+    q.quote_max_size = "40.359999999999999999";
+    assert!(
+        plan(P::Btc, "40", q)
+            .unwrap()
+            .adjusted_probe(ID, 4036)
+            .is_err()
+    );
+    q.quote_max_size = "40.36";
+    assert!(
+        plan(P::Btc, "40", q)
+            .unwrap()
+            .adjusted_probe(ID, 4036)
+            .is_ok()
+    );
+}
+
+#[test]
+fn adjusted_estimates_do_not_round_money() {
+    let b = plan(P::Btc, "40", rules(P::Btc)).unwrap();
+    let p = b.adjusted_probe(ID, 4036).unwrap();
+    let read = |v: &Value| {
+        let o = p.fixture(v.to_string().as_bytes()).unwrap();
+        b.diagnose_adjusted(ID, 4036, &o)
+    };
+    let v = rounded("40", "0.36", "0.001", "40000.0000000000001", "40.36");
+    assert_eq!(
+        read(&v).unwrap(),
+        pauli_intent::market_preview::AdjustedEstimate::RoundedAt15Places
+    );
+    for (k, x) in [
+        ("est_average_filled_price", "40000.0000000000005"),
+        ("est_average_filled_price", "39999.9999999999995"),
+        ("quote_size", "39.999999999999999999"),
+        ("commission_total", "0.360000000000000001"),
+        ("order_total", "40.360000000000000001"),
+        ("product_id", "ETH-USD"),
+        ("side", "SELL"),
+        ("preview_id", ""),
+        ("base_size", "0"),
+    ] {
+        let mut bad = v.clone();
+        bad[k] = json!(x);
+        assert!(read(&bad).is_err(), "{k} {x}");
+    }
+    for bad in [
+        rounded("40.36", "0.36", "0.001", "40360", "40.72"),
+        rounded("40", "0.35", "0.001", "40000", "40.35"),
+        rounded("39.99", "0.37", "0.001", "39990", "40.36"),
+    ] {
+        assert!(read(&bad).is_err());
+    }
+    let mut bad = v;
+    bad["warning"] = json!(["warning"]);
+    assert!(read(&bad).is_err());
+}

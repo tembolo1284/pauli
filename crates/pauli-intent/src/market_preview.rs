@@ -23,10 +23,10 @@ impl MarketBuy {
             .map_err(|_| failure("market preview outside diagnostic scope"))
     }
 
-    pub fn diagnose(&self, scope: &str, obs: &Observation<'_>) -> Result<Pattern, IntentError> {
+    fn clean(&self, expected: Probe, obs: &Observation<'_>) -> Result<(), IntentError> {
         let product = self.product().product_id();
         let r = obs.reply();
-        if !obs.probe().matches(product, self.principal_cents(), scope)
+        if obs.probe() != &expected
             || r.product_id.as_deref().is_some_and(|p| p != product)
             || r.side.as_deref().is_some_and(|s| s != "BUY")
             || r.is_max
@@ -38,6 +38,13 @@ impl MarketBuy {
         {
             return Err(failure("unclean or mismatched market preview"));
         }
+        Ok(())
+    }
+
+    pub fn diagnose(&self, scope: &str, obs: &Observation<'_>) -> Result<Pattern, IntentError> {
+        self.clean(self.probe(scope)?, obs)?;
+        let r = obs.reply();
+        let product = self.product().product_id();
         let wanted = usd_cents(self.principal_cents())?;
         let quote = amount(&r.quote_size)?;
         let gross = amount(&r.base_size)?.checked_mul(amount(&r.est_average_filled_price)?)?;
@@ -112,5 +119,62 @@ impl MarketBuy {
             return Ok(Some(target.with_buffer(bps)?));
         }
         Ok(None)
+    }
+}
+
+/// The distinction concerns estimated base times price only.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AdjustedEstimate {
+    Exact,
+    RoundedAt15Places,
+}
+
+impl MarketBuy {
+    pub fn adjusted_probe(&self, scope: &str, wire_cents: u64) -> Result<Probe, IntentError> {
+        self.check_adjusted_quote(wire_cents)?;
+        Probe::adjusted(
+            self.product().product_id(),
+            self.principal_cents(),
+            wire_cents,
+            scope,
+        )
+        .map_err(|_| failure("unsupported adjusted market preview"))
+    }
+
+    /// Strict money fields. Neither outcome verifies a fill or authorizes a trade.
+    pub fn diagnose_adjusted(
+        &self,
+        scope: &str,
+        wire_cents: u64,
+        obs: &Observation<'_>,
+    ) -> Result<AdjustedEstimate, IntentError> {
+        self.clean(self.adjusted_probe(scope, wire_cents)?, obs)?;
+        let r = obs.reply();
+        let q = amount(&r.quote_size)?;
+        let fee = amount(&r.commission_total)?;
+        let debit = amount(&r.order_total)?;
+        if debit != usd_cents(wire_cents)? || fee.is_zero() {
+            return Err(failure("adjusted preview debit or fee mismatch"));
+        }
+        self.check_cost(
+            self.product().product_id(),
+            "USD",
+            &q.to_string(),
+            &fee.to_string(),
+            &debit.to_string(),
+        )?;
+        let gross = amount(&r.base_size)?.checked_mul(amount(&r.est_average_filled_price)?)?;
+        let half = D::parse("0.0000000000000005")?;
+        if gross == q {
+            Ok(AdjustedEstimate::Exact)
+        } else if q.checked_sub(half)?.compare(gross)?.is_lt()
+            && q.checked_add(half)?.compare(gross)?.is_gt()
+        {
+            Ok(AdjustedEstimate::RoundedAt15Places)
+        } else {
+            Err(failure(
+                "adjusted preview gross inconsistent with principal",
+            ))
+        }
     }
 }

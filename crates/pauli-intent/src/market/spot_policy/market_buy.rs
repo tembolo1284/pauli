@@ -22,6 +22,8 @@ pub struct MarketBuy {
     product: SpotProduct,
     principal: u64,
     fee: u64,
+    step: pauli_core::instrument::DecimalIncrement,
+    max_quote: D,
 }
 
 impl SpotPlanning<'_> {
@@ -44,23 +46,41 @@ impl SpotPlanning<'_> {
         let amount = usd_cents(cents)?;
         let step = pauli_coinbase::parse_increment(q.quote_increment)
             .map_err(|_| failure("invalid quote increment"))?;
-        // At most 100,000 cents times 10^18. Never round a requested principal.
-        let units = u128::from(cents) * 10_u128.pow(step.scale());
-        if units % (100 * u128::from(step.atoms())) != 0
+        let max_quote = D::parse(q.quote_max_size)?;
+        if !on_grid(cents, step)
             || amount.compare(self.contract.minimum_quote())?.is_lt()
-            || amount.compare(D::parse(q.quote_max_size)?)?.is_gt()
+            || amount.compare(max_quote)?.is_gt()
         {
             return Err(failure("principal violates quote units or bounds"));
         }
         Ok(MarketBuy {
             product: q.product,
             principal: cents,
+            step,
+            max_quote,
             fee: (cents * FEE_BUFFER_BPS).div_ceil(10_000),
         })
     }
 }
 
+fn on_grid(cents: u64, step: pauli_core::instrument::DecimalIncrement) -> bool {
+    // Even u64::MAX times 10^18 fits in u128.
+    let units = u128::from(cents) * 10_u128.pow(step.scale());
+    units % (100 * u128::from(step.atoms())) == 0
+}
+
 impl MarketBuy {
+    pub(crate) fn check_adjusted_quote(&self, wire: u64) -> Result<(), IntentError> {
+        if wire <= self.principal
+            || wire > self.modeled_debit_cents()
+            || !on_grid(wire, self.step)
+            || usd_cents(wire)?.compare(self.max_quote)?.is_gt()
+        {
+            return Err(failure("adjusted quote outside product or funding bounds"));
+        }
+        Ok(())
+    }
+
     pub fn product(&self) -> SpotProduct {
         self.product
     }

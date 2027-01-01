@@ -23,7 +23,7 @@ partially fill. Reconcile BTC before a separate ETH decision. Never auto-retry.
 
 ## Market preview diagnostics (Part 9A.2)
 
-The only probe values are BTC-USD 40.00 and ETH-USD 50.00. Each tests
+The original probe values are BTC-USD 40.00 and ETH-USD 50.00. Each tests
 a quote-size hypothesis. No conversion to a submit request exists.
 The View-only transport checks the CDP portfolio separately and sends
 only the product, BUY side and market_market_ioc with quote_size.
@@ -60,3 +60,21 @@ The result is a hypothetical debit for the original principal. It cannot
 change the principal, select a rate, issue a probe, or approve a cost.
 The original diagnosis, wire allowlist and exact check_cost remain unchanged.
 The tests use synthetic sizes and prices. No account data is required.
+
+## Independent adjusted preview (Part 9A.4)
+
+The original probes stay unchanged. An explicit adjusted probe keeps
+the BTC-USD 4000 cent or ETH-USD 5000 cent principal and tests a separate
+4036 or 5045 cent quote respectively. These are two hypotheses only.
+Validate quote units and maximum again. The original 9090 cent combined
+funding model remains unchanged.
+
+Require a matching probe, scope and clean response. The returned quote
+must equal principal exactly. Total must equal the sent quote and also
+principal plus commission exactly. Only the product of estimated base and
+average price can receive a separate rounded diagnostic inside half of
+10^-15 USD. Reject ties. Neither diagnostic is an approval.
+
+Tests use fictional responses. No automated preview, repricing, submission,
+retry or change to risk limits. A new View-only observation requires a
+separate decision. Reconcile any future BTC execution before deciding on ETH.
