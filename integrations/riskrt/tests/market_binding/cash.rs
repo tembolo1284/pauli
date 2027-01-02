@@ -445,4 +445,107 @@ mod outcomes {
             (13501, 4036, 0)
         );
     }
+    // Compare two independent paper journals using the same synthetic evidence.
+    #[test]
+    fn shared_btc_cash_replay() {
+        use riskrt_crypto::{
+            Side,
+            approval::TerminalOutcome as End,
+            ledger::{
+                BtcQuoteBuy, LedgerEnvironment, LedgerFill, LedgerScope, LedgerTerminalEvidence,
+                USD_ATOMS_PER_CENT as C,
+                durable::{DurableSpotLedger as Book, LedgerGenesis},
+            },
+        };
+        for n in 0..=2 {
+            let (d, u) = ready();
+            let t = report(&u, n);
+            let at = &u.balance.tip;
+            let p = d.0.join("spot.riskl");
+            let s = LedgerScope {
+                environment: LedgerEnvironment::Paper,
+                venue: "coinbase-paper".into(),
+                account_id: "paper-usd".into(),
+                portfolio_id: SCOPE.into(),
+            };
+            let a = funded(10000).snapshot.assets[&Btc];
+            let units = a.units;
+            let start = 175379999_u128 * C / 10000;
+            let mut b = Book::create(
+                &p,
+                LedgerGenesis {
+                    scope: s.clone(),
+                    cash_usd_atoms: start,
+                    products: [(Btc, units)].into(),
+                    balances: [(Btc, a.position_lots.into())].into(),
+                    history_capacity: 16,
+                },
+            )
+            .unwrap();
+            let q = BtcQuoteBuy {
+                scope: s.clone(),
+                approval_id: u.approval_id.clone(),
+                client_order_id: u.client_order_id.clone(),
+                fingerprint: u.balance.journal.binding.clone(),
+                principal: 4000 * C,
+                fee_cap: 36 * C,
+                hold: 4040 * C,
+            };
+            let r = b.reserve_btc_quote(q.clone()).unwrap();
+            let open = reconcile(&d.0, at, Inspect).unwrap();
+            assert_eq!(r.hold.held_usd_atoms, u128::from(open.held_cents) * C);
+            for f in &t.fills {
+                b.apply_fill(LedgerFill {
+                    scope: s.clone(),
+                    client_order_id: t.client_order_id.clone(),
+                    fingerprint: q.fingerprint.clone(),
+                    execution_id: f.id.to_string(),
+                    asset: Btc,
+                    side: Side::Buy,
+                    units,
+                    lots: f.lots,
+                    fill_ticks: f.price_ticks,
+                    quote_usd_atoms: 2000 * C,
+                    fee_usd_atoms: u128::from(f.fee_cents) * C,
+                    executed_at: 12,
+                })
+                .unwrap();
+            }
+            drop(b);
+            let mut b = Book::recover(&p, &s).unwrap();
+            assert_eq!(b.reserve_btc_quote(q.clone()).unwrap(), r);
+            assert_eq!(
+                b.view().unwrap().risk_available_usd_cents,
+                u128::from(open.free_cents)
+            );
+            let out = reconcile(&d.0, at, Record(&t)).unwrap();
+            let end = b
+                .reconcile_terminal(LedgerTerminalEvidence {
+                    scope: s.clone(),
+                    client_order_id: t.client_order_id,
+                    fingerprint: q.fingerprint,
+                    terminal_id: "terminal".into(),
+                    outcome: if n == 2 { End::Filled } else { End::Cancelled },
+                    cumulative_filled_lots: 40000 * n,
+                    cumulative_quote_usd_atoms: u128::from(t.principal_cents) * C,
+                    cumulative_fee_usd_atoms: u128::from(t.fees_cents) * C,
+                    terminal_at: 13,
+                })
+                .unwrap();
+            assert_eq!(
+                end.released_hold.held_usd_atoms,
+                u128::from(out.released_cents) * C
+            );
+            drop(b);
+            let v = Book::recover(&p, &s).unwrap().view().unwrap();
+            assert_eq!(reconcile(&d.0, at, RecoverAt(&out.tip)).unwrap(), out);
+            assert!(v.is_idle());
+            assert_eq!(v.cash_usd_atoms, start - u128::from(out.debit_cents) * C);
+            assert_eq!(v.risk_available_usd_cents, u128::from(out.free_cents));
+            assert_eq!(
+                v.asset(Btc).unwrap().position_atoms,
+                u128::from(t.btc_after_lots)
+            );
+        }
+    }
 }
