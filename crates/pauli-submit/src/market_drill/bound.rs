@@ -1,5 +1,7 @@
 //! Append-only paper evidence paired with a caller-supplied risk assessment.
 //! No approval or transport. Recovery requires the original inputs.
+#[cfg(unix)]
+pub mod cash;
 use super::*;
 
 pub struct Observation<'a> {

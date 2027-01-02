@@ -383,3 +383,7 @@ fn only_one_paper_quote_consumer_wins() {
     });
     assert!(quote::recover(&d.0, &a, Some(&b)).unwrap().journal.consumed);
 }
+
+#[cfg(unix)]
+#[path = "market_binding/cash.rs"]
+mod cash_tests;

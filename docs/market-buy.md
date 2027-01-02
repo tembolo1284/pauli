@@ -158,3 +158,49 @@ Copies, rollback, deletion and separate directories are outside this model.
 The simulated hold remains after use. No shared ledger reservation, live
 approval, order, release or venue access is available through this module.
 The outer riskrt_approved and trading_authorized fields stay false.
+
+## Durable USD reservation rehearsal (9C.4)
+
+The Unix-only `market_binding::quote::cash` adapter handles one synthetic
+BTC market buy per dedicated paper portfolio directory. Run
+`cargo test --offline --locked --manifest-path integrations/riskrt/Cargo.toml --test market_binding`.
+Use a private local filesystem with exclusive file locking, atomic hard links
+and directory sync. All cooperating callers must use one configured parent
+and this API. The parent must exist, be trusted and have no group or other
+write access. Never use a live directory.
+
+- `reserve(parent, first)` reruns the paired 9C.3 checks. It exclusively
+  creates the fixed child `btc-market-cash-v1`. An existing directory,
+  including an empty one, blocks another reservation.
+- `recover(parent)` loads the saved inputs under the portfolio lease,
+  rebuilds the original policy and snapshots, repeats Pauli and riskrt
+  checks at the recorded times and compares the entire serialized records
+  and checkpoints. No caller-supplied frame or clock reset is needed.
+- `consume(parent, &receipt, fresh)` checks the previous receipt and
+  requires a new acceptable frame before the original exclusive deadline.
+  A consumed hold can never be used again in an intact ledger.
+- Retain the latest successful `balance.tip` independently. Use
+  `recover_at(parent, tip)` when a known state is required. A mismatch
+  requires reconciliation, even if the directory contains a valid older
+  history. Ordinary recovery alone cannot detect loss of an entire event
+  and its checkpoint together. Do not fall back after a mismatch.
+
+Both events retain the same 4,040 cent hold. A wallet showing 17,537
+available cents leaves 13,497 free cents. The 4,036 cent preview total
+is already covered by the hold. The second review uses the unchanged
+external balance. It does not debit cash twice. The local hold remains
+after consumption or expiry. No release or settlement is implemented.
+
+Each event publishes a complete record first and a separate checkpoint
+second. A process exiting after both writes leaves replayable evidence.
+An incomplete pair, unexpected file, unsafe link or conflicting replay
+blocks progress. Preserve the entire directory after any I/O failure.
+Never remove a file to clear a refusal. Do not repeat an uncertain use.
+
+This isolated paper ledger does not update the shared riskrt execution
+ledger. The earlier trial APIs and other directories do not consult it.
+The location binding detects simple moves or copies. It cannot coordinate
+different hosts or protect against restoring both the journal and its
+external checkpoint together. The checksums detect inconsistency and do
+not authenticate evidence. All cash and clocks are synthetic. There is
+no Coinbase access, order preparation or trading authority in this API.

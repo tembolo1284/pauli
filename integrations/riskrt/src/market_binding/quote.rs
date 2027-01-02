@@ -1,5 +1,7 @@
 //! Paired Pauli and riskrt checks for one offline BTC market trial.
 //! The journal is authoritative within one intact, private trial directory.
+#[cfg(unix)]
+pub mod cash;
 use super::*;
 use pauli_coinbase::authenticated::market_buy::Reply;
 use riskrt_crypto::approval::{
@@ -80,13 +82,18 @@ fn bind(obs: &mut Observation<'_>, id: &ApprovalRequest, review: Review, used: b
     Ok(())
 }
 
-fn apply(
-    root: &Path,
-    first: &Frame,
-    next: Option<&Frame>,
+struct Prepared<'a> {
+    initial: Observation<'a>,
+    fresh: Option<Observation<'a>>,
+    id: ApprovalRequest,
+    expires_ms: u64,
+}
+
+fn prepare<'a>(
+    first: &'a Frame,
+    next: Option<&'a Frame>,
     expected: Option<&str>,
-    step: Step,
-) -> Result<PaperReceipt> {
+) -> Result<Prepared<'a>> {
     let (mut initial, until) = first.assess()?;
     let id = identity(&initial, until)?;
     if expected.is_some_and(|value| value != id.approval_id) {
@@ -115,11 +122,32 @@ fn apply(
     } else {
         None
     };
+    Ok(Prepared {
+        initial,
+        fresh,
+        id,
+        expires_ms: review.expires_ms,
+    })
+}
+
+fn apply(
+    root: &Path,
+    first: &Frame,
+    next: Option<&Frame>,
+    expected: Option<&str>,
+    step: Step,
+) -> Result<PaperReceipt> {
+    let Prepared {
+        initial,
+        fresh,
+        id,
+        expires_ms,
+    } = prepare(first, next, expected)?;
     let journal = bound::apply(root, initial, fresh, step)?;
     Ok(PaperReceipt {
         approval_id: id.approval_id,
         client_order_id: id.client_order_id,
-        expires_ms: review.expires_ms,
+        expires_ms,
         journal,
     })
 }
