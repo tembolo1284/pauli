@@ -1,5 +1,6 @@
 //! One fixed paper cash slot. The adapter reconstructs both risk reviews
 //! before trusting a saved record. No exchange or production ledger access.
+pub mod settlement;
 use super::*;
 use std::{
     fs::{DirBuilder, File},
@@ -46,13 +47,13 @@ impl Ledger {
     /// A new directory permanently claims the single paper slot. An empty
     /// existing directory is an interrupted claim, never a fresh portfolio.
     pub fn create(parent: &Path) -> R<Self> {
-        Self::lock(parent, true)
+        Self::lock(parent, true, false)
     }
     pub fn open(parent: &Path) -> R<Self> {
-        Self::lock(parent, false)
+        Self::lock(parent, false, false)
     }
 
-    fn lock(parent: &Path, creating: bool) -> R<Self> {
+    fn lock(parent: &Path, creating: bool, closing: bool) -> R<Self> {
         let m = parent.symlink_metadata().map_err(err)?;
         if !m.is_dir() || m.mode() & 0o022 != 0 {
             return Err(failure("trusted paper portfolio directory required"));
@@ -82,7 +83,9 @@ impl Ledger {
         for entry in fs::read_dir(&root).map_err(err)? {
             let e = entry.map_err(err)?;
             let name = e.file_name();
-            if name != lock.as_str() && ![FIRST, HELD, SECOND, USED].iter().any(|n| name == *n) {
+            let known =
+                name == lock.as_str() || [FIRST, HELD, SECOND, USED].iter().any(|n| name == *n);
+            if !(known || closing && settlement::known(&name)) {
                 return Err(failure("unrecognized or interrupted paper ledger write"));
             }
             if !present(&e.path())? {
@@ -168,6 +171,14 @@ impl Ledger {
 
     pub fn apply(
         self,
+        first: Observation<'_>,
+        next: Option<Observation<'_>>,
+        step: Step,
+    ) -> R<Balance> {
+        self.apply_locked(first, next, step)
+    }
+    fn apply_locked(
+        &self,
         first: Observation<'_>,
         next: Option<Observation<'_>>,
         step: Step,

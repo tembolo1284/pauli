@@ -204,3 +204,20 @@ different hosts or protect against restoring both the journal and its
 external checkpoint together. The checksums detect inconsistency and do
 not authenticate evidence. All cash and clocks are synthetic. There is
 no Coinbase access, order preparation or trading authority in this API.
+
+## Synthetic BTC settlement (9C.5)
+
+Use quote::cash::reconcile on one consumed paper hold. Supply the independently
+retained use tip. Inspect is read-only. Missing terminal evidence keeps all USD
+reserved. Record accepts a synthetic, terminal BTC-USD buy report. Only a
+verified report with matching wallet deltas releases unused cents. Repeating
+identical evidence verifies the same record. Conflicting evidence fails.
+After settlement the old cash recovery API refuses this directory.
+
+Fills use BTC satoshis, USD cent price ticks and whole USD cent fees. The
+aggregate principal must be exact to the cent. This deliberately narrow
+fixture cannot represent general venue fills. No expiry releases funds.
+Keep the returned outcome tip separately and require RecoverAt after restart
+when that tip is known. Losing both final files requires this external check
+to detect rollback. Preserve incomplete evidence for reconciliation.
+There is no venue access, shared riskrt ledger update or order authority.

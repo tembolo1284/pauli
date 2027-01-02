@@ -90,11 +90,14 @@ fn decode(record: &Value) -> Result<Frame> {
     })
 }
 
-fn finish(ledger: Ledger, mut plan: Prepared<'_>, step: Step) -> Result<CashReceipt> {
+fn mark(plan: &mut Prepared<'_>) {
     for o in std::iter::once(&mut plan.initial).chain(plan.fresh.iter_mut()) {
         o.risk["paper_quote"]["ledger_reservation"] = json!(true);
         o.risk["paper_quote"]["ledger_kind"] = json!("PauliPaperOnly");
     }
+}
+fn finish(ledger: Ledger, mut plan: Prepared<'_>, step: Step) -> Result<CashReceipt> {
+    mark(&mut plan);
     let balance = ledger.apply(plan.initial, plan.fresh, step)?;
     Ok(CashReceipt {
         approval_id: plan.id.approval_id,
@@ -154,4 +157,16 @@ pub fn recover_at(parent: &Path, expected_tip: &str) -> Result<CashReceipt> {
         return Err("paper ledger checkpoint changed".into());
     }
     Ok(state)
+}
+
+pub use bound::cash::settlement::{Action, Fill, Outcome, Status, Terminal};
+pub fn reconcile(parent: &Path, used: &str, action: Action<'_>) -> Result<Outcome> {
+    let close = bound::cash::settlement::Closing::open(parent)?;
+    let (hold, next) = close.inputs()?;
+    let first = decode(&hold)?;
+    let fresh = decode(&next)?;
+    let mut plan = prepare(&first, Some(&fresh), None)?;
+    mark(&mut plan);
+    let second = plan.fresh.ok_or("missing second review")?;
+    Ok(close.finish(plan.initial, second, used, action)?)
 }

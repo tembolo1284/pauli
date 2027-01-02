@@ -266,3 +266,183 @@ fn restart_after_process_exit() {
         assert!(cash::reserve(&d.0, &funded(12000)).is_err());
     }
 }
+
+mod outcomes {
+    use super::*;
+    use cash::{Action::*, CashReceipt, Fill, Status, Terminal, reconcile};
+
+    fn ready() -> (Run, CashReceipt) {
+        let d = wallet();
+        let hold = cash::reserve(&d.0, &funded(10000)).unwrap();
+        let used = cash::consume(&d.0, &hold, &funded(11000)).unwrap();
+        (d, used)
+    }
+    fn report(u: &CashReceipt, n: u64) -> Terminal {
+        Terminal {
+            use_tip: u.balance.tip.clone(),
+            client_order_id: u.client_order_id.clone(),
+            status: if n == 2 {
+                Status::Filled
+            } else {
+                Status::Cancelled
+            },
+            fills: (1..=n)
+                .map(|id| Fill {
+                    id,
+                    lots: 40000,
+                    price_ticks: 5000000,
+                    fee_cents: 18,
+                })
+                .collect(),
+            principal_cents: 2000 * n,
+            fees_cents: 18 * n,
+            usd_after_cents: 17537 - 2018 * n,
+            btc_after_lots: 100000 + 40000 * n,
+        }
+    }
+    #[test]
+    fn unknown_never_releases_or_reopens() {
+        let d = wallet();
+        let h = cash::reserve(&d.0, &funded(10000)).unwrap();
+        assert!(reconcile(&d.0, &h.balance.tip, Inspect).is_err());
+        let u = cash::consume(&d.0, &h, &funded(11000)).unwrap();
+        let a = reconcile(&d.0, &u.balance.tip, Inspect).unwrap();
+        assert_eq!(
+            (a.free_cents, a.held_cents, a.released_cents),
+            (13497, 4040, 0)
+        );
+        assert_eq!(a.tip, u.balance.tip);
+        assert!(cash::consume(&d.0, &h, &funded(12000)).is_err());
+        assert!(!d.0.join(DIR).join("outcome.json").exists());
+    }
+    #[test]
+    fn full_partial_cancel_and_reject() {
+        for (n, reject, debit, release, free) in [
+            (2, false, 4036, 4, 13501),
+            (1, false, 2018, 2022, 15519),
+            (0, false, 0, 4040, 17537),
+            (0, true, 0, 4040, 17537),
+        ] {
+            let (d, u) = ready();
+            let tip = &u.balance.tip;
+            let mut t = report(&u, n);
+            if reject {
+                t.status = Status::Rejected
+            }
+            let a = reconcile(&d.0, tip, Record(&t)).unwrap();
+            assert_eq!(
+                (a.debit_cents, a.released_cents, a.free_cents),
+                (debit, release, free)
+            );
+            assert_eq!((a.held_cents, a.credited_lots), (0, n * 40000));
+            assert_eq!(reconcile(&d.0, tip, Record(&t)).unwrap(), a);
+            assert_eq!(reconcile(&d.0, tip, RecoverAt(&a.tip)).unwrap(), a);
+            assert!(reconcile(&d.0, tip, RecoverAt(tip)).is_err());
+            assert!(cash::recover(&d.0).is_err());
+            assert!(cash::reserve(&d.0, &funded(15000)).is_err());
+            let doc = value(&d.0.join(DIR).join("outcome.json"));
+            assert_eq!(doc["submission_requests"], 0);
+            assert_eq!(doc["trading_authorized"], false);
+        }
+    }
+    #[test]
+    fn invalid_terminal_keeps_hold() {
+        let (d, u) = ready();
+        let tip = &u.balance.tip;
+        let f = report(&u, 2);
+        assert!(reconcile(&d.0, "foreign", Record(&f)).is_err());
+        for i in 0..12 {
+            let mut t = f.clone();
+            match i {
+                0 => t.use_tip.clear(),
+                1 => t.client_order_id.clear(),
+                2 => t.fills[1].id = 1,
+                3 => t.fills[0].price_ticks += 1,
+                4 => t.fees_cents += 1,
+                5 => t.usd_after_cents += 1,
+                6 => t.btc_after_lots += 1,
+                7 => t.status = Status::Rejected,
+                8 => t.status = Status::Cancelled,
+                9 => t.fills[1].lots = u64::MAX,
+                10 => {
+                    t.fills[0].fee_cents += 1;
+                    t.fees_cents += 1;
+                    t.usd_after_cents -= 1;
+                }
+                _ => t.principal_cents = 3999,
+            }
+            assert!(reconcile(&d.0, tip, Record(&t)).is_err(), "case {i}");
+            assert_eq!(reconcile(&d.0, tip, Inspect).unwrap().held_cents, 4040);
+        }
+    }
+    #[test]
+    fn damaged_outcomes_block_recovery() {
+        for name in [
+            "outcome.json",
+            "outcome.checkpoint",
+            USED,
+            "hold.checkpoint",
+        ] {
+            let (d, u) = ready();
+            let tip = &u.balance.tip;
+            let t = report(&u, 2);
+            let a = reconcile(&d.0, tip, Record(&t)).unwrap();
+            let p = d.0.join(DIR).join(name);
+            fs::write(&p, b"{}").unwrap();
+            assert!(reconcile(&d.0, tip, RecoverAt(&a.tip)).is_err());
+            fs::remove_file(&p).unwrap();
+            assert!(reconcile(&d.0, tip, Record(&t)).is_err());
+            assert!(!p.exists());
+        }
+    }
+    #[test]
+    fn saved_tip_detects_lost_outcome_pair() {
+        let (d, u) = ready();
+        let tip = &u.balance.tip;
+        let a = reconcile(&d.0, tip, Record(&report(&u, 2))).unwrap();
+        for name in ["outcome.json", "outcome.checkpoint"] {
+            fs::remove_file(d.0.join(DIR).join(name)).unwrap();
+        }
+        assert!(reconcile(&d.0, tip, RecoverAt(&a.tip)).is_err());
+    }
+    #[test]
+    fn conflicting_terminals_have_one_winner() {
+        let (d, u) = ready();
+        let tip = &u.balance.tip;
+        std::thread::scope(|s| {
+            let a = s.spawn(|| reconcile(&d.0, tip, Record(&report(&u, 2))).is_ok());
+            let b = s.spawn(|| reconcile(&d.0, tip, Record(&report(&u, 0))).is_ok());
+            assert_ne!(a.join().unwrap(), b.join().unwrap());
+        });
+        let a = reconcile(&d.0, tip, Inspect).unwrap();
+        let other = if a.debit_cents == 0 { 2 } else { 0 };
+        assert!(reconcile(&d.0, tip, Record(&report(&u, other))).is_err());
+        assert_eq!(reconcile(&d.0, tip, Inspect).unwrap(), a);
+    }
+    #[test]
+    fn lost_terminal_reply() {
+        const KEY: &str = "PAULI_TEST_SYNTHETIC_CLOSE";
+        if let Some(p) = std::env::var_os(KEY) {
+            let path = PathBuf::from(p);
+            let u = cash::recover(&path).unwrap();
+            reconcile(&path, &u.balance.tip, Record(&report(&u, 2))).unwrap();
+            std::process::exit(73);
+        }
+        let (d, u) = ready();
+        let s = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cash_tests::outcomes::lost_terminal_reply",
+                "--test-threads=1",
+            ])
+            .env(KEY, &d.0)
+            .status()
+            .unwrap();
+        assert_eq!(s.code(), Some(73));
+        let a = reconcile(&d.0, &u.balance.tip, Inspect).unwrap();
+        assert_eq!(
+            (a.free_cents, a.debit_cents, a.held_cents),
+            (13501, 4036, 0)
+        );
+    }
+}
