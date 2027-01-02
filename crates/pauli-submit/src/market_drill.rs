@@ -53,6 +53,18 @@ pub struct Receipt {
 
 impl Sample {
     fn review(&self) -> R<String> {
+        self.checked(|_, o| Ok(o.reply().preview_id.clone()))
+    }
+    pub fn paper_request(&self, id: pauli_core::ClientOrderId) -> R<crate::btc_market::Request> {
+        self.checked(|plan, o| crate::btc_market::Request::checked(plan, SCOPE, o, id))
+    }
+    fn checked<T>(
+        &self,
+        finish: impl FnOnce(
+            &pauli_intent::market::spot_policy::market_buy::MarketBuy,
+            &pauli_coinbase::authenticated::market_buy::Observation<'_>,
+        ) -> R<T>,
+    ) -> R<T> {
         let now = self.reviewed_ms;
         let b = &self.snapshot.book;
         if self.wallet != "paper-usd"
@@ -115,7 +127,7 @@ impl Sample {
                 "paper estimate outside size, spread or depth bounds",
             ));
         }
-        Ok(r.preview_id.clone())
+        finish(&p, &obs)
     }
 
     fn terms(&self) -> Value {

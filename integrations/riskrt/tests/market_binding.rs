@@ -387,3 +387,7 @@ fn only_one_paper_quote_consumer_wins() {
 #[cfg(unix)]
 #[path = "market_binding/cash.rs"]
 mod cash_tests;
+
+#[cfg(unix)]
+#[path = "market_binding/dispatch.rs"]
+mod dispatch_tests;

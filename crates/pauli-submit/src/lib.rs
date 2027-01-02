@@ -6,6 +6,7 @@
 pub mod account_lock;
 pub mod admission;
 pub mod approval;
+pub mod btc_market;
 pub mod cancel;
 pub mod completion;
 pub mod evidence;

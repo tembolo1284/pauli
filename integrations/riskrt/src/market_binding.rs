@@ -148,3 +148,6 @@ pub fn consume(root: &Path, initial: &Frame, fresh: &Frame) -> Result<Receipt> {
 pub fn recover(root: &Path, initial: &Frame, fresh: Option<&Frame>) -> Result<Receipt> {
     apply(root, initial, fresh, Step::Recover)
 }
+
+#[cfg(unix)]
+pub mod dispatch;
