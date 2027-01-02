@@ -265,3 +265,121 @@ fn only_one_consumer_wins() {
     });
     assert!(recover(&d.0, &a, Some(&b)).unwrap().consumed);
 }
+
+#[test]
+fn quote_only_approval_has_one_paper_use_and_no_live_authority() {
+    let d = Run::new();
+    let (a, b) = (frame(10000), frame(11000));
+    let h = quote::reserve(&d.0, &a).unwrap();
+    assert_eq!(h.journal.held_cents, 4040);
+    assert_eq!(h.expires_ms, 14000);
+    assert_ne!(h.approval_id, h.client_order_id);
+    assert!(!h.journal.consumed);
+    assert_eq!(quote::recover(&d.0, &a, None).unwrap(), h);
+    assert!(quote::reserve(&d.0, &a).is_err());
+    assert!(quote::consume(&d.0, &a, &b, &h.client_order_id).is_err());
+    assert!(!d.0.join("btc-paper-use.json").exists());
+    let used = quote::consume(&d.0, &a, &b, &h.approval_id).unwrap();
+    assert!(used.journal.consumed);
+    assert_eq!(used.approval_id, h.approval_id);
+    assert_eq!(used.journal.binding, h.journal.binding);
+    assert_eq!(used.journal.held_cents, 4040);
+    assert_eq!(quote::recover(&d.0, &a, Some(&b)).unwrap(), used);
+    assert!(quote::recover(&d.0, &a, None).is_err());
+    assert!(quote::consume(&d.0, &a, &b, &h.approval_id).is_err());
+    let v: Value =
+        serde_json::from_slice(&fs::read(d.0.join("btc-paper-use.json")).unwrap()).unwrap();
+    let paper = &v["portfolio_review"]["paper_quote"];
+    assert_eq!(paper["consumed"], true);
+    assert_eq!(paper["approval_id"], h.approval_id);
+    assert_eq!(paper["expires_ms"], 14000);
+    assert_eq!(paper["ledger_reservation"], false);
+    assert_eq!(v["riskrt_approved"], false);
+    assert_eq!(v["trading_authorized"], false);
+    assert_eq!(v["submission_requests"], 0);
+}
+
+#[test]
+fn replay_rejects_changed_terms_and_corrupt_identity() {
+    let d = Run::new();
+    let (a, b) = (frame(10000), frame(11000));
+    let h = quote::reserve(&d.0, &a).unwrap();
+    let mut other = a.clone();
+    other.snapshot.version += 1;
+    assert!(quote::recover(&d.0, &other, None).is_err());
+    let alt = Run::new();
+    let changed = quote::reserve(&alt.0, &other).unwrap();
+    assert_ne!(h.approval_id, changed.approval_id);
+    assert!(quote::consume(&d.0, &other, &b, &changed.approval_id).is_err());
+    let path = d.0.join("btc-paper-hold.json");
+    let data = fs::read_to_string(&path).unwrap();
+    fs::write(path, data.replace(&h.approval_id, &changed.approval_id)).unwrap();
+    assert!(quote::recover(&d.0, &a, None).is_err());
+    assert!(quote::consume(&d.0, &a, &b, &h.approval_id).is_err());
+    assert!(!d.0.join("btc-paper-use.json").exists());
+}
+
+#[test]
+fn bad_refresh_cannot_write_a_use() {
+    let d = Run::new();
+    let a = frame(10000);
+    let h = quote::reserve(&d.0, &a).unwrap();
+    let mut duplicate = frame(11000);
+    duplicate.sample.fixture = a.sample.fixture.clone();
+    let mut cash = frame(11000);
+    cash.snapshot.available_usd_cents += 1;
+    cash.sample.balances[0].available = "40.41".into();
+    let mut drift = frame(11000);
+    drift.policy.max_gross_position_cents += 1;
+    let mut inventory = frame(11000);
+    inventory
+        .snapshot
+        .assets
+        .get_mut(&Eth)
+        .unwrap()
+        .available_lots += 1;
+    for b in [
+        duplicate,
+        cash,
+        drift,
+        inventory,
+        frame(10500),
+        frame(13995),
+    ] {
+        assert!(quote::consume(&d.0, &a, &b, &h.approval_id).is_err());
+        assert_eq!(quote::recover(&d.0, &a, None).unwrap(), h);
+    }
+    assert!(
+        quote::consume(&d.0, &a, &frame(13994), &h.approval_id)
+            .unwrap()
+            .journal
+            .consumed
+    );
+}
+
+#[test]
+fn quote_and_portfolio_trials_cannot_cross_consume() {
+    let d = Run::new();
+    let e = Run::new();
+    let (a, b) = (frame(10000), frame(11000));
+    reserve(&d.0, &a).unwrap();
+    let h = quote::reserve(&e.0, &a).unwrap();
+    assert!(quote::consume(&d.0, &a, &b, &h.approval_id).is_err());
+    assert!(consume(&e.0, &a, &b).is_err());
+    assert!(!d.0.join("btc-paper-use.json").exists());
+    assert!(!e.0.join("btc-paper-use.json").exists());
+}
+
+#[test]
+fn only_one_paper_quote_consumer_wins() {
+    let d = Run::new();
+    let (a, b) = (frame(10000), frame(11000));
+    let h = quote::reserve(&d.0, &a).unwrap();
+    std::thread::scope(|s| {
+        let run = || quote::consume(&d.0, &a, &b, &h.approval_id).is_ok();
+        let x = s.spawn(run);
+        let y = s.spawn(run);
+        assert_ne!(x.join().unwrap(), y.join().unwrap());
+    });
+    assert!(quote::recover(&d.0, &a, Some(&b)).unwrap().journal.consumed);
+}

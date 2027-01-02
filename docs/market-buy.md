@@ -128,3 +128,33 @@ block recovery. The directory alone cannot detect rollback or copying.
 This creates no riskrt approval, ledger hold, prepared order, submission
 or release. The riskrt SpotOrder contract requires lots and limit ticks.
 A quote-only market order needs separate native support before live use.
+
+## BTC quote approval rehearsal (9C.3)
+
+Run the 9C.2 test command with the matching riskrt source and run
+`cargo test --locked --offline -p riskrt-crypto --test btc_quote` in riskrt.
+The Pauli integration depends on the separate riskrt paper module.
+Publish the compatible riskrt version first and recheck both trees together.
+
+The only adapter case is a synthetic BTC-USD market IOC buy with USD 40.00
+principal, USD 0.36 commission, USD 40.36 total and a USD 40.40 simulated
+hold. The riskrt paper module accepts fees within the modeled buffer.
+Pauli requires the exact preview arithmetic. Both implementations must
+agree on the hold, stress lots, stressed notional and projected gross.
+The independently calculated stress values do not cap the execution price.
+
+Use market_binding::quote with one private directory per trial. The
+initial sample and portfolio evidence determine separate approval,
+client, proposal and evidence identifiers. These are replay identifiers
+only. The adapter checks the supplied approval ID and both observations
+before recording a use. The second preview must have a new ID. The
+earliest expiry wins, including a five-second exclusive lifetime from
+review. All time inputs are simulated. An invalid review writes no use.
+If a journal write fails, recover from the original frames before making
+any decision. A second use cannot replace a stored use.
+
+Single use is local to an in-memory decision and one intact Pauli journal.
+Copies, rollback, deletion and separate directories are outside this model.
+The simulated hold remains after use. No shared ledger reservation, live
+approval, order, release or venue access is available through this module.
+The outer riskrt_approved and trading_authorized fields stay false.

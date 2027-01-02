@@ -1,4 +1,5 @@
-//! BTC quote-sized paper rehearsal. No SpotOrder, approval or execution.
+//! BTC quote-sized paper rehearsal. The quote module adds a paper decision only.
+pub mod quote;
 use pauli_coinbase::parse_increment;
 use pauli_intent::{budget::FEE_BUFFER_BPS, decimal::ExactDecimal as D};
 use pauli_submit::market_drill::{
